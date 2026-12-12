@@ -38,6 +38,7 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_HAPTIC_ENABLED = "haptic_enabled"
         private const val K_HAPTIC_INTENSITY = "haptic_intensity"
         private const val K_KEY_POPUP = "key_popup_enabled"
+        private const val K_ALL_CAPS_LOCK = "all_caps_lock"
         private const val K_AUTO_CAP = "auto_capitalization"
         private const val K_DOUBLE_SPACE = "double_space_period"
         private const val K_LONG_PRESS_DELAY = "long_press_delay_ms"
@@ -50,6 +51,7 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_THEME_ID = "selected_theme_id"
         private const val K_KEY_BORDERS = "key_borders"
         private const val K_CORNER_STYLE = "key_corner_style"
+        private const val K_CORNER_RADIUS_DP = "key_corner_radius_dp"
         private const val K_KEY_SHADOW = "key_shadow"
         private const val K_BG_PATH = "custom_bg_path"
         private const val K_BG_BLUR = "custom_bg_blur"
@@ -86,6 +88,10 @@ class KeyboardPreferencesRepository(context: Context) {
 
     fun updateKeyDesign(transform: (KeyDesignConfig) -> KeyDesignConfig) {
         updateSettings { it.copy(keyDesign = transform(it.keyDesign)) }
+    }
+
+    fun setAllCapsLock(enabled: Boolean) {
+        updateSettings { it.copy(allCapsLock = enabled) }
     }
 
     fun setActiveLanguage(language: KeyboardLanguageId) {
@@ -221,6 +227,9 @@ class KeyboardPreferencesRepository(context: Context) {
 
         val savedBgPath = prefs.getString(K_BG_PATH, null)?.takeIf { File(it).exists() }
 
+        val cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null))
+        val cornerRadiusDp = prefs.getFloat(K_CORNER_RADIUS_DP, cornerStyle.radiusDp).coerceIn(0f, 20f)
+
         return KeyboardSettings(
             showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
             keypressSoundEnabled = prefs.getBoolean(K_SOUND_ENABLED, false),
@@ -228,6 +237,7 @@ class KeyboardPreferencesRepository(context: Context) {
             hapticEnabled = prefs.getBoolean(K_HAPTIC_ENABLED, true),
             hapticIntensity = prefs.getFloat(K_HAPTIC_INTENSITY, 0.6f).coerceIn(0f, 1f),
             keyPopupEnabled = prefs.getBoolean(K_KEY_POPUP, true),
+            allCapsLock = prefs.getBoolean(K_ALL_CAPS_LOCK, false),
             autoCapitalization = prefs.getBoolean(K_AUTO_CAP, true),
             doubleSpacePeriod = prefs.getBoolean(K_DOUBLE_SPACE, true),
             longPressDelayMs = prefs.getInt(K_LONG_PRESS_DELAY, 280).coerceIn(150, 500),
@@ -240,7 +250,8 @@ class KeyboardPreferencesRepository(context: Context) {
             selectedThemeId = prefs.getString(K_THEME_ID, "solid_amoled_black") ?: "solid_amoled_black",
             keyDesign = KeyDesignConfig(
                 showKeyBorders = prefs.getBoolean(K_KEY_BORDERS, true),
-                cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null)),
+                cornerStyle = cornerStyle,
+                cornerRadiusDp = cornerRadiusDp,
                 showKeyShadow = prefs.getBoolean(K_KEY_SHADOW, true),
                 customBackgroundPath = savedBgPath,
                 backgroundBlurRadius = prefs.getFloat(K_BG_BLUR, 0f).coerceIn(0f, 25f),
@@ -257,6 +268,7 @@ class KeyboardPreferencesRepository(context: Context) {
             .putBoolean(K_HAPTIC_ENABLED, s.hapticEnabled)
             .putFloat(K_HAPTIC_INTENSITY, s.hapticIntensity)
             .putBoolean(K_KEY_POPUP, s.keyPopupEnabled)
+            .putBoolean(K_ALL_CAPS_LOCK, s.allCapsLock)
             .putBoolean(K_AUTO_CAP, s.autoCapitalization)
             .putBoolean(K_DOUBLE_SPACE, s.doubleSpacePeriod)
             .putInt(K_LONG_PRESS_DELAY, s.longPressDelayMs)
@@ -269,6 +281,7 @@ class KeyboardPreferencesRepository(context: Context) {
             .putString(K_THEME_ID, s.selectedThemeId)
             .putBoolean(K_KEY_BORDERS, s.keyDesign.showKeyBorders)
             .putString(K_CORNER_STYLE, s.keyDesign.cornerStyle.name)
+            .putFloat(K_CORNER_RADIUS_DP, s.keyDesign.cornerRadiusDp)
             .putBoolean(K_KEY_SHADOW, s.keyDesign.showKeyShadow)
             .putString(K_BG_PATH, s.keyDesign.customBackgroundPath)
             .putFloat(K_BG_BLUR, s.keyDesign.backgroundBlurRadius)

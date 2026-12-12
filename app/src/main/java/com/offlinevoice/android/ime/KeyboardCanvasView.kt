@@ -337,7 +337,7 @@ class KeyboardCanvasView(
 
     private fun drawKeys(canvas: Canvas) {
         val design = settings.keyDesign
-        val baseRadius = dp(design.cornerStyle.radiusDp)
+        val baseRadius = dp(design.cornerRadiusDp)
         val shadowOffset = dp(2f)
         val borderWidth = dp(
             if (theme.surfaceStyle == ThemeSurfaceStyle.RGB_GLOW ||

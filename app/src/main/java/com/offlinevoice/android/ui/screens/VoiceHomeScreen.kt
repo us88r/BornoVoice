@@ -25,12 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
@@ -81,9 +79,6 @@ fun VoiceHomeScreen(
     onRequestMicPermission: () -> Unit,
     onOpenKeyboardSettings: () -> Unit,
     onSwitchKeyboardPicker: () -> Unit,
-    onOpenOverlaySettings: () -> Unit,
-    onToggleFloatingBubble: (Boolean) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
     onTestPadTextChange: (String) -> Unit,
     onClearTestPad: () -> Unit,
     onCopyTestPad: () -> Unit,
@@ -169,15 +164,12 @@ fun VoiceHomeScreen(
                     onCancelListening = onCancelListening
                 )
 
-                // 3. Step-by-Step Quick Toggles for Universal Voice Typing
+                // 3. Step-by-Step Quick Setup for System Voice Typing
                 SystemVoiceTypingCard(
                     uiState = uiState,
                     onRequestMicPermission = onRequestMicPermission,
                     onOpenKeyboardSettings = onOpenKeyboardSettings,
-                    onSwitchKeyboardPicker = onSwitchKeyboardPicker,
-                    onOpenOverlaySettings = onOpenOverlaySettings,
-                    onToggleFloatingBubble = onToggleFloatingBubble,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings
+                    onSwitchKeyboardPicker = onSwitchKeyboardPicker
                 )
 
                 // 4. Formatting & Clipboard Toggles
@@ -543,10 +535,7 @@ private fun SystemVoiceTypingCard(
     uiState: VoiceWorkspaceUiState,
     onRequestMicPermission: () -> Unit,
     onOpenKeyboardSettings: () -> Unit,
-    onSwitchKeyboardPicker: () -> Unit,
-    onOpenOverlaySettings: () -> Unit,
-    onToggleFloatingBubble: (Boolean) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit
+    onSwitchKeyboardPicker: () -> Unit
 ) {
     val sys = uiState.systemStatus
 
@@ -624,60 +613,6 @@ private fun SystemVoiceTypingCard(
                             ) {
                                 Text("Enable")
                             }
-                        }
-                    }
-                }
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Step 3: Floating Mic Overlay Bubble
-            SetupStepRow(
-                icon = Icons.Filled.Layers,
-                title = stringResource(R.string.setup_overlay_title),
-                subtitle = stringResource(R.string.setup_overlay_desc),
-                isActive = sys.hasOverlayPermission && sys.isOverlayRunning,
-                trailingContent = {
-                    if (sys.hasOverlayPermission) {
-                        Switch(
-                            checked = sys.isOverlayRunning,
-                            onCheckedChange = onToggleFloatingBubble,
-                            modifier = Modifier.testTag("floating_bubble_switch")
-                        )
-                    } else {
-                        OutlinedButton(
-                            onClick = onOpenOverlaySettings,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("grant_overlay_permission_button")
-                        ) {
-                            Text("Allow")
-                        }
-                    }
-                }
-            )
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Step 4: Auto-Insert Accessibility Service
-            SetupStepRow(
-                icon = Icons.Filled.AccessibilityNew,
-                title = stringResource(R.string.setup_accessibility_title),
-                subtitle = stringResource(R.string.setup_accessibility_desc),
-                isActive = sys.isAccessibilityEnabled,
-                trailingContent = {
-                    if (sys.isAccessibilityEnabled) {
-                        StatusChip(label = "Active", active = true)
-                    } else {
-                        OutlinedButton(
-                            onClick = onOpenAccessibilitySettings,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("enable_accessibility_button")
-                        ) {
-                            Text("Enable")
                         }
                     }
                 }

@@ -59,17 +59,38 @@ class CoreVoicePipelineTest {
         assertEquals(0.5f, floats[1], 0.001f)
         assertEquals(-0.5f, floats[2], 0.001f)
 
-        // Quiet speech must never be discarded when bypassStrictSilenceTrim is true
+        // Verify little-endian byte pair (0x00, 0x40) -> +16384 -> +0.5f
+        val leBytes = byteArrayOf(0x00, 0x40, 0x00, 0xC0.toByte())
+        val leFloats = AudioBufferProcessor.pcm16LittleEndianBytesToFloat32(leBytes)
+        assertEquals(0.5f, leFloats[0], 0.001f)
+        assertEquals(-0.5f, leFloats[1], 0.001f)
+
+        // Quiet speech (> 0.005f) must never be discarded and should normalize cleanly to ~0.8f peak
         val quietSpeech = FloatArray(8000) { idx ->
-            if (idx % 2 == 0) 0.005f else -0.005f
+            if (idx % 2 == 0) 0.04f else -0.04f
         }
+        val rawDiag = AudioBufferProcessor.computeDiagnostics(quietSpeech)
+        assertEquals(0.5f, rawDiag.durationSec, 0.001f)
+        assertEquals(0.04f, rawDiag.peak, 0.001f)
+
         val prepared = AudioBufferProcessor.prepareForWhisper(
             samples = quietSpeech,
             bypassStrictSilenceTrim = true
         )
         assertEquals(quietSpeech.size, prepared.size)
-        // Soft speech should also receive gentle safe boost
-        assertTrue(prepared.maxOf { kotlin.math.abs(it) } > 0.02f)
+        val normDiag = AudioBufferProcessor.computeDiagnostics(prepared)
+        assertEquals(0.8f, normDiag.peak, 0.01f)
+    }
+
+    @Test
+    fun capsLockLayerOutputsUppercaseLetters() {
+        val capsRows = KeyboardLayoutProvider.buildRows(
+            KeyboardLanguageId.EN_QWERTY,
+            KeyboardLayer.CAPS_LOCK,
+            showNumberRow = false
+        )
+        val firstRowLabels = capsRows.first().map { it.label }
+        assertEquals(listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"), firstRowLabels)
     }
 
     @Test

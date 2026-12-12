@@ -106,6 +106,7 @@ enum class KeyCornerStyle(val label: String, val radiusDp: Float) {
 data class KeyDesignConfig(
     val showKeyBorders: Boolean = true,
     val cornerStyle: KeyCornerStyle = KeyCornerStyle.ROUNDED,
+    val cornerRadiusDp: Float = KeyCornerStyle.ROUNDED.radiusDp,
     val showKeyShadow: Boolean = true,
     val customBackgroundPath: String? = null,
     val backgroundBlurRadius: Float = 0f, // 0..25f
@@ -121,6 +122,7 @@ data class KeyboardSettings(
     val hapticIntensity: Float = 0.6f,
     val keyPopupEnabled: Boolean = true,
     // Typing & Smart Features
+    val allCapsLock: Boolean = false,
     val autoCapitalization: Boolean = true,
     val doubleSpacePeriod: Boolean = true,
     val longPressDelayMs: Int = 280, // 150..500ms

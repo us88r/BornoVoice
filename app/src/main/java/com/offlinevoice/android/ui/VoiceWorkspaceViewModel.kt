@@ -5,8 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.offlinevoice.android.BornoVoiceApplication
-import com.offlinevoice.android.accessibility.VoiceAccessibilityService
-import com.offlinevoice.android.overlay.FloatingMicOverlayService
 import com.offlinevoice.android.util.ClipboardHelper
 import com.offlinevoice.android.util.SystemIntegrationStatus
 import com.offlinevoice.android.util.SystemStatusChecker
@@ -32,7 +30,7 @@ enum class WorkspaceTab(val label: String) {
     HOME("Voice"),
     THEMES("Themes"),
     CLIPBOARD("Clipboard"),
-    SETTINGS("Settings")
+    SETTINGS("KB Settings")
 }
 
 data class VoiceWorkspaceUiState(
@@ -71,10 +69,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             modelStatus = initialModelStatus,
             keyboardSettings = container.keyboardPreferences.settings.value,
             clipboardItems = container.clipboardHistory.items.value,
-            systemStatus = SystemStatusChecker.check(
-                appContext,
-                FloatingMicOverlayService.isRunning.value
-            )
+            systemStatus = SystemStatusChecker.check(appContext)
         )
     )
     val uiState: StateFlow<VoiceWorkspaceUiState> = _uiState.asStateFlow()
@@ -97,22 +92,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                         keyboardSettings = snap.kbSettings,
                         clipboardItems = snap.clips,
                         sessionState = snap.sessionState,
-                        systemStatus = SystemStatusChecker.check(
-                            appContext,
-                            FloatingMicOverlayService.isRunning.value
-                        )
+                        systemStatus = SystemStatusChecker.check(appContext)
                     )
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            combine(
-                FloatingMicOverlayService.isRunning,
-                VoiceAccessibilityService.isRunning
-            ) { overlayRunning, _ -> overlayRunning }.collect { overlayRunning ->
-                _uiState.update { prev ->
-                    prev.copy(systemStatus = SystemStatusChecker.check(appContext, overlayRunning))
                 }
             }
         }
@@ -132,10 +113,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         _uiState.update { prev ->
             prev.copy(
                 modelStatus = modelStatus,
-                systemStatus = SystemStatusChecker.check(
-                    appContext,
-                    FloatingMicOverlayService.isRunning.value
-                )
+                systemStatus = SystemStatusChecker.check(appContext)
             )
         }
     }
@@ -324,7 +302,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     // -------------------------------------------------------------------------
-    // Voice Settings & Floating Bubble
+    // Offline Voice Formatting Settings
     // -------------------------------------------------------------------------
 
     fun setAutoPunctuation(enabled: Boolean) {
@@ -333,18 +311,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun setAutoCopyToClipboard(enabled: Boolean) {
         viewModelScope.launch { container.settingsRepository.setAutoCopyToClipboard(enabled) }
-    }
-
-    fun toggleFloatingBubble(shouldRun: Boolean) {
-        if (shouldRun) {
-            val started = FloatingMicOverlayService.start(appContext)
-            if (!started) {
-                SystemStatusChecker.openOverlayPermissionSettings(appContext)
-            }
-        } else {
-            FloatingMicOverlayService.stop(appContext)
-        }
-        refreshSystemStatus()
     }
 
     // -------------------------------------------------------------------------
@@ -360,7 +326,21 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setKeyCornerStyle(style: KeyCornerStyle) {
-        container.keyboardPreferences.updateKeyDesign { it.copy(cornerStyle = style) }
+        container.keyboardPreferences.updateKeyDesign {
+            it.copy(cornerStyle = style, cornerRadiusDp = style.radiusDp)
+        }
+    }
+
+    fun setKeyCornerRadiusDp(radiusDp: Float) {
+        val clamped = radiusDp.coerceIn(0f, 20f)
+        val nearestStyle = when {
+            clamped <= 4.5f -> KeyCornerStyle.SQUARE
+            clamped >= 14f -> KeyCornerStyle.PILL
+            else -> KeyCornerStyle.ROUNDED
+        }
+        container.keyboardPreferences.updateKeyDesign {
+            it.copy(cornerStyle = nearestStyle, cornerRadiusDp = clamped)
+        }
     }
 
     fun setShowKeyShadow(enabled: Boolean) {
@@ -426,8 +406,12 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     // -------------------------------------------------------------------------
-    // Comprehensive Keyboard Settings
+    // Dedicated Keyboard Settings
     // -------------------------------------------------------------------------
+
+    fun setAllCapsLock(enabled: Boolean) {
+        container.keyboardPreferences.setAllCapsLock(enabled)
+    }
 
     fun setShowNumberRow(enabled: Boolean) {
         container.keyboardPreferences.updateSettings { it.copy(showNumberRow = enabled) }

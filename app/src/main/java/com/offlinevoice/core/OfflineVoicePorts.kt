@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Platform-independent abstraction for an offline Whisper speech recognizer.
@@ -111,8 +112,17 @@ class OfflineVoiceSessionController(
         activeMode = null
 
         val rawSamples = audioCapture.stopCapture()
-        if (rawSamples.size < AudioBufferProcessor.SAMPLE_RATE_HZ / 8) {
-            val msg = "Hold or speak a little longer before stopping."
+        val rawDiag = AudioBufferProcessor.computeDiagnostics(
+            samples = rawSamples,
+            sampleRate = AudioBufferProcessor.SAMPLE_RATE_HZ
+        )
+        if (rawSamples.size < AudioBufferProcessor.MIN_CAPTURE_SAMPLES) {
+            val msg = String.format(
+                Locale.US,
+                "Recording too short (%.2fs, %d samples). Please speak at least 0.5s.",
+                rawDiag.durationSec,
+                rawDiag.sampleCount
+            )
             _state.value = VoiceSessionState.Error(msg)
             onError(msg)
             return
@@ -121,11 +131,14 @@ class OfflineVoiceSessionController(
         _state.value = VoiceSessionState.Processing(mode)
         scope.launch {
             val startMs = System.currentTimeMillis()
-            // Bypass strict silence filtering for user-triggered mic recordings so soft voices are decoded
             val prepared = AudioBufferProcessor.prepareForWhisper(
                 samples = rawSamples,
                 sampleRate = AudioBufferProcessor.SAMPLE_RATE_HZ,
                 bypassStrictSilenceTrim = true
+            )
+            val prepDiag = AudioBufferProcessor.computeDiagnostics(
+                samples = prepared,
+                sampleRate = AudioBufferProcessor.SAMPLE_RATE_HZ
             )
             val result = recognizer.transcribe(
                 samples = prepared,
@@ -143,7 +156,16 @@ class OfflineVoiceSessionController(
                     )
                     _state.value = VoiceSessionState.Idle
                     if (formatted.isBlank()) {
-                        val msg = "No speech detected. Please try speaking closer to the mic."
+                        val msg = String.format(
+                            Locale.US,
+                            "Whisper returned empty text · Audio %.2fs (%d samples), raw peak=%.4f, rms=%.4f, norm peak=%.3f, decode=%dms",
+                            rawDiag.durationSec,
+                            rawDiag.sampleCount,
+                            rawDiag.peak,
+                            rawDiag.rms,
+                            prepDiag.peak,
+                            durationMs
+                        )
                         _state.value = VoiceSessionState.Error(msg)
                         onError(msg)
                     } else {

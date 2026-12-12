@@ -2,7 +2,6 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -41,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -101,7 +101,6 @@ private fun BornoVoiceRoot(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
     var pendingVoiceMode by remember { mutableStateOf<VoiceMode?>(null) }
-    var pendingStartBubble by remember { mutableStateOf(false) }
 
     LaunchedEffect(externalDestination) {
         when (externalDestination) {
@@ -124,22 +123,8 @@ private fun BornoVoiceRoot(
                 pendingVoiceMode = null
                 viewModel.onMicButtonPressed(mode)
             }
-            if (pendingStartBubble) {
-                pendingStartBubble = false
-                viewModel.toggleFloatingBubble(true)
-            }
         } else {
             pendingVoiceMode = null
-            pendingStartBubble = false
-        }
-    }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { _ ->
-        if (pendingStartBubble) {
-            pendingStartBubble = false
-            viewModel.toggleFloatingBubble(true)
         }
     }
 
@@ -218,7 +203,14 @@ private fun BornoVoiceRoot(
                         selected = selected,
                         onClick = { viewModel.selectTab(tab) },
                         icon = { Icon(icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
                         modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
                     )
                 }
@@ -244,25 +236,6 @@ private fun BornoVoiceRoot(
                         },
                         onSwitchKeyboardPicker = {
                             SystemStatusChecker.showInputMethodPicker(context)
-                        },
-                        onOpenOverlaySettings = {
-                            SystemStatusChecker.openOverlayPermissionSettings(context)
-                        },
-                        onToggleFloatingBubble = { enable ->
-                            if (!enable) {
-                                viewModel.toggleFloatingBubble(false)
-                            } else if (!SystemStatusChecker.hasMicPermission(context)) {
-                                pendingStartBubble = true
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                pendingStartBubble = true
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                viewModel.toggleFloatingBubble(true)
-                            }
-                        },
-                        onOpenAccessibilitySettings = {
-                            SystemStatusChecker.openAccessibilitySettings(context)
                         },
                         onTestPadTextChange = viewModel::updateTestPadText,
                         onClearTestPad = viewModel::clearTestPad,
@@ -314,25 +287,26 @@ private fun BornoVoiceRoot(
                 WorkspaceTab.SETTINGS -> {
                     KeyboardSettingsScreen(
                         keyboardSettings = uiState.keyboardSettings,
-                        voiceSettings = uiState.settings,
+                        onToggleLanguage = viewModel::toggleLanguageEnabled,
+                        onSetActiveLanguage = viewModel::setActiveLanguage,
+                        onAllCapsLockChange = viewModel::setAllCapsLock,
+                        onAutoCapChange = viewModel::setAutoCapitalization,
+                        onDoubleSpaceChange = viewModel::setDoubleSpacePeriod,
                         onShowNumberRowChange = viewModel::setShowNumberRow,
+                        onLongPressDelayChange = viewModel::setLongPressDelayMs,
                         onSoundEnabledChange = viewModel::setKeypressSoundEnabled,
                         onSoundVolumeChange = viewModel::setKeypressSoundVolume,
                         onHapticEnabledChange = viewModel::setHapticEnabled,
                         onHapticIntensityChange = viewModel::setHapticIntensity,
                         onKeyPopupChange = viewModel::setKeyPopupEnabled,
-                        onAutoCapChange = viewModel::setAutoCapitalization,
-                        onDoubleSpaceChange = viewModel::setDoubleSpacePeriod,
-                        onLongPressDelayChange = viewModel::setLongPressDelayMs,
-                        onSwipeDeleteChange = viewModel::setSwipeDeleteEnabled,
                         onSpacebarCursorChange = viewModel::setSpacebarCursorControl,
+                        onSwipeDeleteChange = viewModel::setSwipeDeleteEnabled,
                         onHeightPresetChange = viewModel::setKeyboardHeightPreset,
                         onOneHandedModeChange = viewModel::setOneHandedMode,
-                        onToggleLanguage = viewModel::toggleLanguageEnabled,
-                        onSetActiveLanguage = viewModel::setActiveLanguage,
-                        onToggleAutoPunctuation = viewModel::setAutoPunctuation,
-                        onToggleAutoCopy = viewModel::setAutoCopyToClipboard,
-                        onOpenModelSetup = viewModel::openModelSetup
+                        onShowKeyBordersChange = viewModel::setShowKeyBorders,
+                        onKeyCornerRadiusChange = viewModel::setKeyCornerRadiusDp,
+                        onShowKeyShadowChange = viewModel::setShowKeyShadow,
+                        onOpenThemesGallery = { viewModel.selectTab(WorkspaceTab.THEMES) }
                     )
                 }
             }

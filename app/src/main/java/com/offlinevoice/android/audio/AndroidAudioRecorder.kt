@@ -102,7 +102,12 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
             val shortChunk = ShortArray(CHUNK_SAMPLES)
             try {
                 while (capturingFlag.get()) {
-                    val read = recorder.read(shortChunk, 0, shortChunk.size)
+                    val read = recorder.read(
+                        shortChunk,
+                        0,
+                        shortChunk.size,
+                        AudioRecord.READ_BLOCKING
+                    )
                     if (read > 0) {
                         // Convert 16-bit PCM ShortArray -> normalized FloatArray [-1.0f, 1.0f] (/ 32768.0f)
                         val floatChunk = AudioBufferProcessor.pcm16ToFloat32(shortChunk, read)
@@ -128,7 +133,14 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
 
     override fun stopCapture(): FloatArray {
         stopInternal()
-        return accumulator.drainSamples()
+        val samples = accumulator.drainSamples()
+        val diag = AudioBufferProcessor.computeDiagnostics(samples, SAMPLE_RATE)
+        Log.d(
+            TAG,
+            "Captured audio: ${diag.sampleCount} samples (${String.format("%.2f", diag.durationSec)}s), " +
+                "peak=${String.format("%.4f", diag.peak)}, rms=${String.format("%.4f", diag.rms)}"
+        )
+        return samples
     }
 
     override fun cancelCapture() {
@@ -145,7 +157,7 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
         } catch (_: Exception) {
         }
         try {
-            captureThread?.join(350L)
+            captureThread?.join(500L)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }

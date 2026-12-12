@@ -5,15 +5,6 @@
     <string name="ime_service_name">BornoVoice Offline Keyboard</string>
     <string name="ime_subtype_bangla">বাংলা টাইপ (Offline)</string>
     <string name="ime_subtype_english_translate">EN অনুবাদ (Offline)</string>
-    <string name="accessibility_service_name">BornoVoice Auto-Insert</string>
-    <string name="accessibility_service_description">Inserts offline voice-typed Bangla and translated English text into the currently focused text box when you use the BornoVoice floating mic bubble. 100% offline; never sends text anywhere.</string>
-
-    <!-- Foreground Service Notification -->
-    <string name="overlay_notification_channel_name">Floating Voice Bubble</string>
-    <string name="overlay_notification_channel_desc">Keeps the offline floating microphone bubble active over other apps.</string>
-    <string name="overlay_notification_title">BornoVoice Floating Mic Active</string>
-    <string name="overlay_notification_text">100% offline Whisper ready for Bangla typing and English translation.</string>
-    <string name="overlay_action_stop">Stop Bubble</string>
 
     <!-- Labels & Buttons -->
     <string name="btn_bangla_speak">বাংলা বলুন</string>
@@ -42,13 +33,9 @@
 
     <!-- Step-by-step Setup Rows -->
     <string name="setup_mic_title">Microphone Access</string>
-    <string name="setup_mic_desc">16 kHz PCM capture with echo cancellation &amp; noise suppression</string>
+    <string name="setup_mic_desc">16 kHz Mono PCM capture with direct mic gain for offline Whisper</string>
     <string name="setup_ime_title">Voice Keyboard (IME)</string>
     <string name="setup_ime_desc">Type directly inside WhatsApp, Facebook, Chrome, or Notes</string>
-    <string name="setup_overlay_title">Floating Mic Bubble</string>
-    <string name="setup_overlay_desc">Draggable quick mic overlay over any app</string>
-    <string name="setup_accessibility_title">Auto-Insert Service</string>
-    <string name="setup_accessibility_desc">Inserts floating mic output into the active text box</string>
 
     <!-- Model Setup Screen -->
     <string name="model_setup_title">Offline Whisper Model Setup</string>
@@ -69,6 +56,4 @@
     <string name="cd_back">Navigate back</string>
     <string name="cd_mic_bangla">Record Bangla or Banglish speech</string>
     <string name="cd_mic_english">Record Bangla speech to translate to English</string>
-    <string name="cd_drag_bubble">Drag floating microphone bubble</string>
-    <string name="cd_close_bubble">Close floating microphone bubble</string>
 </resources>

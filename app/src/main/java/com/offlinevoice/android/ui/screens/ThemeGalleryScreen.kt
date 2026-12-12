@@ -219,7 +219,7 @@ private fun LiveKeyboardThemePreview(
             if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
         }
     }
-    val corner = design.cornerStyle.radiusDp.dp
+    val corner = design.cornerRadiusDp.dp
     val sampleRows = listOf(
         listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"),
         listOf("আ", "স", "ড", "ত", "গ", "হ", "জ", "ক", "ল")

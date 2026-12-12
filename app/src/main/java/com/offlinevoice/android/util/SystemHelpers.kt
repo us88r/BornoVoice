@@ -7,11 +7,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
-import com.offlinevoice.android.accessibility.VoiceAccessibilityService
 import com.offlinevoice.android.ime.VoiceKeyboardIME
 
 object ClipboardHelper {
@@ -25,32 +23,22 @@ object ClipboardHelper {
 data class SystemIntegrationStatus(
     val hasMicPermission: Boolean,
     val isImeEnabled: Boolean,
-    val isImeDefault: Boolean,
-    val hasOverlayPermission: Boolean,
-    val isOverlayRunning: Boolean,
-    val isAccessibilityEnabled: Boolean
+    val isImeDefault: Boolean
 )
 
 object SystemStatusChecker {
 
-    fun check(context: Context, isOverlayRunning: Boolean): SystemIntegrationStatus {
+    fun check(context: Context): SystemIntegrationStatus {
         return SystemIntegrationStatus(
             hasMicPermission = hasMicPermission(context),
             isImeEnabled = isVoiceKeyboardEnabled(context),
-            isImeDefault = isVoiceKeyboardSelected(context),
-            hasOverlayPermission = hasOverlayPermission(context),
-            isOverlayRunning = isOverlayRunning,
-            isAccessibilityEnabled = isAccessibilityServiceEnabled(context)
+            isImeDefault = isVoiceKeyboardSelected(context)
         )
     }
 
     fun hasMicPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
-    }
-
-    fun hasOverlayPermission(context: Context): Boolean {
-        return Settings.canDrawOverlays(context)
     }
 
     fun isVoiceKeyboardEnabled(context: Context): Boolean {
@@ -72,19 +60,6 @@ object SystemStatusChecker {
             defaultIme.equals(expectedComponent.flattenToString(), ignoreCase = true)
     }
 
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        if (VoiceAccessibilityService.isRunning.value) return true
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val expected = ComponentName(context, VoiceAccessibilityService::class.java)
-        return enabled.split(':').any { entry ->
-            entry.equals(expected.flattenToString(), ignoreCase = true) ||
-                entry.equals(expected.flattenToShortString(), ignoreCase = true)
-        }
-    }
-
     fun openInputMethodSettings(context: Context) {
         val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -95,22 +70,5 @@ object SystemStatusChecker {
     fun showInputMethodPicker(context: Context) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showInputMethodPicker()
-    }
-
-    fun openOverlayPermissionSettings(context: Context) {
-        val intent = Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:${context.packageName}")
-        ).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    }
-
-    fun openAccessibilitySettings(context: Context) {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
     }
 }

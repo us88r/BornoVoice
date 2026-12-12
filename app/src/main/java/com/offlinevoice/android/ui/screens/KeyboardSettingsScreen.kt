@@ -12,13 +12,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -29,36 +35,48 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.offlinevoice.core.VoiceSettings
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
+import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
 
+/**
+ * Dedicated Keyboard Settings screen containing ONLY keyboard preferences,
+ * organized into 5 clear sections:
+ * 1. Languages & Layouts
+ * 2. Typing & Capitalization (including ALL CAPS Lock)
+ * 3. Key Feedback & Sound
+ * 4. Gestures & Layout
+ * 5. Key Style & Appearance (with quick access to 100+ Themes Gallery)
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KeyboardSettingsScreen(
     keyboardSettings: KeyboardSettings,
-    voiceSettings: VoiceSettings,
+    onToggleLanguage: (KeyboardLanguageId, Boolean) -> Unit,
+    onSetActiveLanguage: (KeyboardLanguageId) -> Unit,
+    onAllCapsLockChange: (Boolean) -> Unit,
+    onAutoCapChange: (Boolean) -> Unit,
+    onDoubleSpaceChange: (Boolean) -> Unit,
     onShowNumberRowChange: (Boolean) -> Unit,
+    onLongPressDelayChange: (Int) -> Unit,
     onSoundEnabledChange: (Boolean) -> Unit,
     onSoundVolumeChange: (Float) -> Unit,
     onHapticEnabledChange: (Boolean) -> Unit,
     onHapticIntensityChange: (Float) -> Unit,
     onKeyPopupChange: (Boolean) -> Unit,
-    onAutoCapChange: (Boolean) -> Unit,
-    onDoubleSpaceChange: (Boolean) -> Unit,
-    onLongPressDelayChange: (Int) -> Unit,
-    onSwipeDeleteChange: (Boolean) -> Unit,
     onSpacebarCursorChange: (Boolean) -> Unit,
+    onSwipeDeleteChange: (Boolean) -> Unit,
     onHeightPresetChange: (KeyboardHeightPreset) -> Unit,
     onOneHandedModeChange: (OneHandedMode) -> Unit,
-    onToggleLanguage: (KeyboardLanguageId, Boolean) -> Unit,
-    onSetActiveLanguage: (KeyboardLanguageId) -> Unit,
-    onToggleAutoPunctuation: (Boolean) -> Unit,
-    onToggleAutoCopy: (Boolean) -> Unit,
-    onOpenModelSetup: () -> Unit
+    onShowKeyBordersChange: (Boolean) -> Unit,
+    onKeyCornerRadiusChange: (Float) -> Unit,
+    onShowKeyShadowChange: (Boolean) -> Unit,
+    onOpenThemesGallery: () -> Unit
 ) {
+    val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
+
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -71,157 +89,25 @@ fun KeyboardSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Keyboard Settings",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-
-            // 1. Preferences
-            SettingsSectionCard(title = "Preferences") {
-                ToggleRow(
-                    title = "Number Row Always Visible",
-                    subtitle = "Display 1–0 (or localized digits) above the top letter row",
-                    checked = keyboardSettings.showNumberRow,
-                    onCheckedChange = onShowNumberRowChange,
-                    tag = "setting_number_row"
+            Column {
+                Text(
+                    text = "Keyboard Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ToggleRow(
-                    title = "Keypress Sound",
-                    subtitle = "Subtle audio click on each key tap",
-                    checked = keyboardSettings.keypressSoundEnabled,
-                    onCheckedChange = onSoundEnabledChange,
-                    tag = "setting_sound_enabled"
-                )
-                if (keyboardSettings.keypressSoundEnabled) {
-                    SliderRow(
-                        label = "Sound Volume: ${(keyboardSettings.keypressSoundVolume * 100).toInt()}%",
-                        value = keyboardSettings.keypressSoundVolume,
-                        range = 0.05f..1f,
-                        onValueChange = onSoundVolumeChange
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ToggleRow(
-                    title = "Haptic Vibration",
-                    subtitle = "Tactile vibration feedback when typing",
-                    checked = keyboardSettings.hapticEnabled,
-                    onCheckedChange = onHapticEnabledChange,
-                    tag = "setting_haptic_enabled"
-                )
-                if (keyboardSettings.hapticEnabled) {
-                    SliderRow(
-                        label = "Vibration Intensity: ${(keyboardSettings.hapticIntensity * 100).toInt()}%",
-                        value = keyboardSettings.hapticIntensity,
-                        range = 0.1f..1f,
-                        onValueChange = onHapticIntensityChange
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ToggleRow(
-                    title = "Key Popup Preview",
-                    subtitle = "Show enlarged character bubble above tapped key",
-                    checked = keyboardSettings.keyPopupEnabled,
-                    onCheckedChange = onKeyPopupChange,
-                    tag = "setting_key_popup"
+                Text(
+                    text = "Customize languages, typing behavior, haptics, gestures, and key appearance.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-            // 2. Typing & Smart Features
-            SettingsSectionCard(title = "Typing & Smart Features") {
-                ToggleRow(
-                    title = "Auto-Capitalization",
-                    subtitle = "Automatically capitalize the first word of every sentence",
-                    checked = keyboardSettings.autoCapitalization,
-                    onCheckedChange = onAutoCapChange,
-                    tag = "setting_auto_cap"
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ToggleRow(
-                    title = "Double-Space Period (. / ।)",
-                    subtitle = "Double-tap Spacebar to insert a full stop or Bengali dari",
-                    checked = keyboardSettings.doubleSpacePeriod,
-                    onCheckedChange = onDoubleSpaceChange,
-                    tag = "setting_double_space"
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SliderRow(
-                    label = "Long-Press Key Delay: ${keyboardSettings.longPressDelayMs} ms",
-                    value = keyboardSettings.longPressDelayMs.toFloat(),
-                    range = 150f..500f,
-                    onValueChange = { onLongPressDelayChange(it.toInt()) }
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ToggleRow(
-                    title = "Swipe Delete on Backspace",
-                    subtitle = "Slide left from Backspace to delete whole words quickly",
-                    checked = keyboardSettings.swipeDeleteEnabled,
-                    onCheckedChange = onSwipeDeleteChange,
-                    tag = "setting_swipe_delete"
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                ToggleRow(
-                    title = "Spacebar Cursor Control",
-                    subtitle = "Slide across Spacebar to move cursor (turn off for Spacebar language swipe)",
-                    checked = keyboardSettings.spacebarCursorControl,
-                    onCheckedChange = onSpacebarCursorChange,
-                    tag = "setting_space_cursor"
-                )
-            }
-
-            // 3. Layout & Size
-            SettingsSectionCard(title = "Layout & Size") {
+            // 1. Languages & Layouts
+            SettingsSectionCard(
+                title = "1. Languages & Layouts (${keyboardSettings.enabledLanguages.size}/${KeyboardLanguageId.entries.size})"
+            ) {
                 Text(
-                    text = "Keyboard Height",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    KeyboardHeightPreset.entries.forEach { preset ->
-                        FilterChip(
-                            selected = keyboardSettings.heightPreset == preset,
-                            onClick = { onHeightPresetChange(preset) },
-                            label = { Text(preset.label) }
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Text(
-                    text = "One-Handed Mode",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OneHandedMode.entries.forEach { mode ->
-                        FilterChip(
-                            selected = keyboardSettings.oneHandedMode == mode,
-                            onClick = { onOneHandedModeChange(mode) },
-                            label = { Text(mode.label) }
-                        )
-                    }
-                }
-            }
-
-            // 4. Multi-Language Layouts Manager (All 12 Global Languages)
-            SettingsSectionCard(title = "Active Languages (${keyboardSettings.enabledLanguages.size}/${KeyboardLanguageId.entries.size})") {
-                Text(
-                    text = "Switch enabled languages anytime via the Globe (🌐) key on the keyboard.",
+                    text = "Switch enabled languages anytime via the Globe (🌐) key or Spacebar swipe.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -275,30 +161,198 @@ fun KeyboardSettingsScreen(
                 }
             }
 
-            // 5. Offline AI Voice Formatting & Models
-            SettingsSectionCard(title = "Offline Voice Formatting & Models") {
+            // 2. Typing & Capitalization
+            SettingsSectionCard(title = "2. Typing & Capitalization") {
                 ToggleRow(
-                    title = "Auto-Punctuation Cleanup",
-                    subtitle = "Formats Bengali dari (।), commas, question marks, and English capitalization",
-                    checked = voiceSettings.autoPunctuation,
-                    onCheckedChange = onToggleAutoPunctuation,
-                    tag = "settings_auto_punct"
+                    title = "ALL CAPS Lock (Default Uppercase)",
+                    subtitle = "Continuously type English & cased letters in UPPERCASE (synced with keyboard CAPS toggle)",
+                    checked = keyboardSettings.allCapsLock,
+                    onCheckedChange = onAllCapsLockChange,
+                    tag = "setting_all_caps_lock"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 ToggleRow(
-                    title = "Auto-Copy Voice Results",
-                    subtitle = "Save and copy every offline Whisper transcription to Clipboard",
-                    checked = voiceSettings.autoCopyToClipboard,
-                    onCheckedChange = onToggleAutoCopy,
-                    tag = "settings_auto_copy"
+                    title = "Auto-Capitalization",
+                    subtitle = "Automatically capitalize the first word of every sentence",
+                    checked = keyboardSettings.autoCapitalization,
+                    onCheckedChange = onAutoCapChange,
+                    tag = "setting_auto_cap"
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                OutlinedButton(
-                    onClick = onOpenModelSetup,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
+
+                ToggleRow(
+                    title = "Double-Space Full Stop (. / ।)",
+                    subtitle = "Double-tap Spacebar to insert a full stop or Bengali dari",
+                    checked = keyboardSettings.doubleSpacePeriod,
+                    onCheckedChange = onDoubleSpaceChange,
+                    tag = "setting_double_space"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Show Number Row",
+                    subtitle = "Keep 1–0 (or localized digits) always visible above letters",
+                    checked = keyboardSettings.showNumberRow,
+                    onCheckedChange = onShowNumberRowChange,
+                    tag = "setting_number_row"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SliderRow(
+                    label = "Long-Press Key Delay: ${keyboardSettings.longPressDelayMs} ms",
+                    value = keyboardSettings.longPressDelayMs.toFloat(),
+                    range = 150f..500f,
+                    onValueChange = { onLongPressDelayChange(it.toInt()) }
+                )
+            }
+
+            // 3. Key Feedback & Sound
+            SettingsSectionCard(title = "3. Key Feedback & Sound") {
+                ToggleRow(
+                    title = "Keypress Sound",
+                    subtitle = "Play subtle audio click when tapping keys",
+                    checked = keyboardSettings.keypressSoundEnabled,
+                    onCheckedChange = onSoundEnabledChange,
+                    tag = "setting_sound_enabled"
+                )
+                if (keyboardSettings.keypressSoundEnabled) {
+                    SliderRow(
+                        label = "Sound Volume: ${(keyboardSettings.keypressSoundVolume * 100).toInt()}%",
+                        value = keyboardSettings.keypressSoundVolume,
+                        range = 0.05f..1f,
+                        onValueChange = onSoundVolumeChange
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Keypress Vibration (Haptic)",
+                    subtitle = "Tactile vibration feedback on keypress",
+                    checked = keyboardSettings.hapticEnabled,
+                    onCheckedChange = onHapticEnabledChange,
+                    tag = "setting_haptic_enabled"
+                )
+                if (keyboardSettings.hapticEnabled) {
+                    SliderRow(
+                        label = "Vibration Strength: ${(keyboardSettings.hapticIntensity * 100).toInt()}%",
+                        value = keyboardSettings.hapticIntensity,
+                        range = 0.1f..1f,
+                        onValueChange = onHapticIntensityChange
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Key Popup Preview",
+                    subtitle = "Show enlarged character popup bubble above tapped key",
+                    checked = keyboardSettings.keyPopupEnabled,
+                    onCheckedChange = onKeyPopupChange,
+                    tag = "setting_key_popup"
+                )
+            }
+
+            // 4. Gestures & Layout
+            SettingsSectionCard(title = "4. Gestures & Layout") {
+                ToggleRow(
+                    title = "Spacebar Cursor Control",
+                    subtitle = "Slide across Spacebar to move cursor (turn off for Spacebar language swipe)",
+                    checked = keyboardSettings.spacebarCursorControl,
+                    onCheckedChange = onSpacebarCursorChange,
+                    tag = "setting_space_cursor"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Swipe Backspace to Delete Word",
+                    subtitle = "Slide left from Backspace to quickly remove whole words",
+                    checked = keyboardSettings.swipeDeleteEnabled,
+                    onCheckedChange = onSwipeDeleteChange,
+                    tag = "setting_swipe_delete"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = "Keyboard Height",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Manage Offline Whisper ONNX Models")
+                    KeyboardHeightPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = keyboardSettings.heightPreset == preset,
+                            onClick = { onHeightPresetChange(preset) },
+                            label = { Text(preset.label) }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Text(
+                    text = "One-Handed Mode",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OneHandedMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = keyboardSettings.oneHandedMode == mode,
+                            onClick = { onOneHandedModeChange(mode) },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+            }
+
+            // 5. Key Style & Appearance
+            SettingsSectionCard(title = "5. Key Style & Appearance") {
+                ToggleRow(
+                    title = "Show Key Borders",
+                    subtitle = "Outline individual keys or use a clean flat borderless layout",
+                    checked = keyboardSettings.keyDesign.showKeyBorders,
+                    onCheckedChange = onShowKeyBordersChange,
+                    tag = "setting_show_key_borders"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SliderRow(
+                    label = "Key Corner Radius: ${keyboardSettings.keyDesign.cornerRadiusDp.toInt()} dp",
+                    value = keyboardSettings.keyDesign.cornerRadiusDp,
+                    range = 0f..20f,
+                    onValueChange = onKeyCornerRadiusChange
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Key Elevation / 3D Shadow",
+                    subtitle = "Subtle drop shadow under each key for depth",
+                    checked = keyboardSettings.keyDesign.showKeyShadow,
+                    onCheckedChange = onShowKeyShadowChange,
+                    tag = "setting_show_key_shadow"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                Button(
+                    onClick = onOpenThemesGallery,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("open_themes_gallery_from_settings")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Palette,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open 100+ Themes Gallery · ${activeTheme.name}")
                 }
             }
 

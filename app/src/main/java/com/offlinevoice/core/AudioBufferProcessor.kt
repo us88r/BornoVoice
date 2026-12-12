@@ -7,15 +7,29 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin PCM audio conversion, waveform level calculation, gentle silence trimming,
+ * Pure-Kotlin audio telemetry snapshot for diagnosing capture levels and duration.
+ */
+data class AudioDiagnostics(
+    val durationSec: Float,
+    val sampleCount: Int,
+    val peak: Float,
+    val rms: Float
+)
+
+/**
+ * Pure-Kotlin PCM audio conversion, waveform level calculation, diagnostics,
  * and safe gain normalization utilities. Free of any Android dependencies so it can be
  * shared directly with desktop targets.
  */
 object AudioBufferProcessor {
 
     const val SAMPLE_RATE_HZ = WhisperModelSpec.SAMPLE_RATE_HZ
+    const val MIN_CAPTURE_SAMPLES = SAMPLE_RATE_HZ / 2 // 0.5 seconds minimum at 16 kHz
     const val DEFAULT_WAVEFORM_BARS = 24
     private const val PCM_16_MAX = 32768.0f
+    private const val PEAK_GAIN_MIN_THRESHOLD = 0.005f
+    private const val PEAK_NORMALIZE_TARGET = 0.8f
+    private const val MAX_SOFTWARE_GAIN = 25.0f
 
     /**
      * Converts signed 16-bit PCM samples into normalized 32-bit float audio in [-1.0f, 1.0f]
@@ -28,6 +42,48 @@ object AudioBufferProcessor {
             output[i] = (pcm[i].toFloat() / PCM_16_MAX).coerceIn(-1.0f, 1.0f)
         }
         return output
+    }
+
+    /**
+     * Converts little-endian 16-bit PCM byte buffer into normalized Float32 in [-1.0f, 1.0f].
+     */
+    fun pcm16LittleEndianBytesToFloat32(bytes: ByteArray, byteCount: Int = bytes.size): FloatArray {
+        val sampleCount = (byteCount.coerceIn(0, bytes.size)) / 2
+        val output = FloatArray(sampleCount)
+        for (i in 0 until sampleCount) {
+            val low = bytes[i * 2].toInt() and 0xFF
+            val high = bytes[i * 2 + 1].toInt()
+            val sample = (low or (high shl 8)).toShort()
+            output[i] = (sample.toFloat() / PCM_16_MAX).coerceIn(-1.0f, 1.0f)
+        }
+        return output
+    }
+
+    /**
+     * Computes duration, sample count, peak amplitude, and RMS energy for diagnostics.
+     */
+    fun computeDiagnostics(
+        samples: FloatArray,
+        sampleRate: Int = SAMPLE_RATE_HZ
+    ): AudioDiagnostics {
+        if (samples.isEmpty()) {
+            return AudioDiagnostics(durationSec = 0f, sampleCount = 0, peak = 0f, rms = 0f)
+        }
+        var peak = 0f
+        var sumSq = 0.0
+        for (s in samples) {
+            val mag = abs(s)
+            if (mag > peak) peak = mag
+            sumSq += s.toDouble() * s.toDouble()
+        }
+        val rms = sqrt(sumSq / samples.size).toFloat()
+        val durationSec = samples.size.toFloat() / sampleRate.coerceAtLeast(1).toFloat()
+        return AudioDiagnostics(
+            durationSec = durationSec,
+            sampleCount = samples.size,
+            peak = peak,
+            rms = rms
+        )
     }
 
     /**
@@ -47,71 +103,38 @@ object AudioBufferProcessor {
     }
 
     /**
-     * Prepares manually recorded audio for offline Whisper inference.
+     * Prepares captured 16 kHz Float32 audio for offline Whisper ONNX inference.
      *
-     * Uses a very low RMS threshold (0.0015f) with generous speech padding (350ms) and never
-     * discards the utterance when [bypassStrictSilenceTrim] is true, ensuring soft or normal
-     * speaking volume is always decoded by Whisper.
+     * Never discards or filters out audio based on RMS/VAD thresholds:
+     * 1. Removes DC microphone offset.
+     * 2. If peak amplitude is low (> 0.005f and < 0.8f), applies gentle software gain normalization
+     *    targeting peak = 0.8f so quiet speech is preserved cleanly for Whisper.
      */
     fun prepareForWhisper(
         samples: FloatArray,
         sampleRate: Int = SAMPLE_RATE_HZ,
-        bypassStrictSilenceTrim: Boolean = false
+        bypassStrictSilenceTrim: Boolean = true
     ): FloatArray {
         if (samples.isEmpty()) return FloatArray(0)
 
-        // Remove DC offset first so low-amplitude speech isn't masked by mic bias
+        // Remove DC offset so microphone bias does not distort peak or Whisper mel features
         var mean = 0.0
         for (s in samples) mean += s
         val dcOffset = (mean / samples.size).toFloat()
-        val centered = FloatArray(samples.size) { i ->
+        val working = FloatArray(samples.size) { i ->
             (samples[i] - dcOffset).coerceIn(-1.0f, 1.0f)
         }
 
-        val working = if (bypassStrictSilenceTrim || centered.size < sampleRate) {
-            centered
-        } else {
-            val frameSize = (sampleRate / 50).coerceAtLeast(1) // 20ms frames
-            val energyThreshold = 0.0015f // Sensitive threshold for quiet microphones
-            val totalFrames = (centered.size + frameSize - 1) / frameSize
-
-            var firstSpeechFrame = -1
-            var lastSpeechFrame = -1
-
-            for (frame in 0 until totalFrames) {
-                val start = frame * frameSize
-                val end = min(start + frameSize, centered.size)
-                var sumSq = 0.0
-                for (i in start until end) {
-                    val s = centered[i]
-                    sumSq += s * s
-                }
-                val frameRms = sqrt(sumSq / max(1, end - start)).toFloat()
-                if (frameRms >= energyThreshold) {
-                    if (firstSpeechFrame == -1) firstSpeechFrame = frame
-                    lastSpeechFrame = frame
-                }
-            }
-
-            // Never drop audio if threshold wasn't crossed — pass the full clip to Whisper
-            if (firstSpeechFrame == -1 || lastSpeechFrame == -1) {
-                centered
-            } else {
-                val padFrames = 18 // 360ms margin on both ends
-                val startSample = max(0, (firstSpeechFrame - padFrames) * frameSize)
-                val endSample = min(centered.size, (lastSpeechFrame + padFrames + 1) * frameSize)
-                centered.copyOfRange(startSample, endSample)
-            }
-        }
-
-        // Safe peak boost for quiet mobile mics so Whisper gets healthy dynamic range
+        // Compute peak amplitude across the full clip
         var peak = 0f
         for (sample in working) {
             val mag = abs(sample)
             if (mag > peak) peak = mag
         }
-        if (peak in 0.003f..0.55f) {
-            val gain = min(0.88f / peak, 8.0f)
+
+        // Gentle software gain normalization to peak 0.8f when peak > 0.005f
+        if (peak > PEAK_GAIN_MIN_THRESHOLD && peak < PEAK_NORMALIZE_TARGET) {
+            val gain = min(PEAK_NORMALIZE_TARGET / peak, MAX_SOFTWARE_GAIN)
             for (i in working.indices) {
                 working[i] = (working[i] * gain).coerceIn(-1.0f, 1.0f)
             }
