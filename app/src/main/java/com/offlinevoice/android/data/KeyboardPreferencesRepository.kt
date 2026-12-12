@@ -1,0 +1,278 @@
+package com.offlinevoice.android.data
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
+import com.offlinevoice.core.keyboard.EmojiSkinTone
+import com.offlinevoice.core.keyboard.KeyCornerStyle
+import com.offlinevoice.core.keyboard.KeyDesignConfig
+import com.offlinevoice.core.keyboard.KeyboardHeightPreset
+import com.offlinevoice.core.keyboard.KeyboardLanguageId
+import com.offlinevoice.core.keyboard.KeyboardSettings
+import com.offlinevoice.core.keyboard.OneHandedMode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Shared reactive preferences store for all Keyboard Settings, 100+ Themes,
+ * Key Design Customization, Enabled Languages, Recent Emojis, and Skin Tone.
+ * Immediately syncs state between MainActivity and VoiceKeyboardIME.
+ */
+class KeyboardPreferencesRepository(context: Context) {
+
+    companion object {
+        private const val TAG = "KeyboardPrefsRepo"
+        private const val PREFS_NAME = "borno_voice_keyboard_prefs"
+        private const val MAX_RECENT_EMOJIS = 36
+
+        private const val K_SHOW_NUMBER_ROW = "show_number_row"
+        private const val K_SOUND_ENABLED = "keypress_sound_enabled"
+        private const val K_SOUND_VOLUME = "keypress_sound_volume"
+        private const val K_HAPTIC_ENABLED = "haptic_enabled"
+        private const val K_HAPTIC_INTENSITY = "haptic_intensity"
+        private const val K_KEY_POPUP = "key_popup_enabled"
+        private const val K_AUTO_CAP = "auto_capitalization"
+        private const val K_DOUBLE_SPACE = "double_space_period"
+        private const val K_LONG_PRESS_DELAY = "long_press_delay_ms"
+        private const val K_SWIPE_DELETE = "swipe_delete_enabled"
+        private const val K_SPACE_CURSOR = "spacebar_cursor_control"
+        private const val K_HEIGHT_PRESET = "height_preset"
+        private const val K_ONE_HANDED = "one_handed_mode"
+        private const val K_ENABLED_LANGS = "enabled_languages"
+        private const val K_ACTIVE_LANG = "active_language"
+        private const val K_THEME_ID = "selected_theme_id"
+        private const val K_KEY_BORDERS = "key_borders"
+        private const val K_CORNER_STYLE = "key_corner_style"
+        private const val K_KEY_SHADOW = "key_shadow"
+        private const val K_BG_PATH = "custom_bg_path"
+        private const val K_BG_BLUR = "custom_bg_blur"
+        private const val K_BG_DIM = "custom_bg_dim"
+        private const val K_RECENT_EMOJIS = "recent_emojis"
+        private const val K_SKIN_TONE = "emoji_skin_tone"
+    }
+
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(readSettings())
+    val settings: StateFlow<KeyboardSettings> = _settings.asStateFlow()
+
+    private val _recentEmojis = MutableStateFlow(readRecentEmojis())
+    val recentEmojis: StateFlow<List<String>> = _recentEmojis.asStateFlow()
+
+    private val _skinTone = MutableStateFlow(
+        EmojiSkinTone.fromNameOrDefault(prefs.getString(K_SKIN_TONE, null))
+    )
+    val skinTone: StateFlow<EmojiSkinTone> = _skinTone.asStateFlow()
+
+    fun updateSettings(transform: (KeyboardSettings) -> KeyboardSettings) {
+        synchronized(this) {
+            val next = transform(_settings.value)
+            writeSettings(next)
+            _settings.value = next
+        }
+    }
+
+    fun selectTheme(themeId: String) {
+        updateSettings { it.copy(selectedThemeId = themeId) }
+    }
+
+    fun updateKeyDesign(transform: (KeyDesignConfig) -> KeyDesignConfig) {
+        updateSettings { it.copy(keyDesign = transform(it.keyDesign)) }
+    }
+
+    fun setActiveLanguage(language: KeyboardLanguageId) {
+        updateSettings { prev ->
+            val enabled = if (language in prev.enabledLanguages) {
+                prev.enabledLanguages
+            } else {
+                prev.enabledLanguages + language
+            }
+            prev.copy(enabledLanguages = enabled, activeLanguage = language)
+        }
+    }
+
+    fun cycleNextLanguage(forward: Boolean = true): KeyboardLanguageId {
+        var chosen = KeyboardLanguageId.EN_QWERTY
+        updateSettings { prev ->
+            val list = prev.enabledLanguages.ifEmpty { listOf(KeyboardLanguageId.EN_QWERTY) }
+            val idx = list.indexOf(prev.activeLanguage).coerceAtLeast(0)
+            val nextIdx = if (forward) {
+                (idx + 1) % list.size
+            } else {
+                (idx - 1 + list.size) % list.size
+            }
+            chosen = list[nextIdx]
+            prev.copy(activeLanguage = chosen)
+        }
+        return chosen
+    }
+
+    fun toggleLanguageEnabled(language: KeyboardLanguageId, enabled: Boolean) {
+        updateSettings { prev ->
+            val nextList = if (enabled) {
+                (prev.enabledLanguages + language).distinct()
+            } else {
+                val filtered = prev.enabledLanguages.filterNot { it == language }
+                filtered.ifEmpty { listOf(KeyboardLanguageId.EN_QWERTY) }
+            }
+            val nextActive = if (prev.activeLanguage in nextList) {
+                prev.activeLanguage
+            } else {
+                nextList.first()
+            }
+            prev.copy(enabledLanguages = nextList, activeLanguage = nextActive)
+        }
+    }
+
+    fun recordRecentEmoji(glyph: String) {
+        synchronized(this) {
+            val next = (listOf(glyph) + _recentEmojis.value.filterNot { it == glyph })
+                .take(MAX_RECENT_EMOJIS)
+            _recentEmojis.value = next
+            prefs.edit().putString(K_RECENT_EMOJIS, next.joinToString("\u001F")).apply()
+        }
+    }
+
+    fun setEmojiSkinTone(tone: EmojiSkinTone) {
+        _skinTone.value = tone
+        prefs.edit().putString(K_SKIN_TONE, tone.name).apply()
+    }
+
+    /**
+     * Copies a user-chosen gallery photo (from Android Photo Picker) into internal app storage
+     * scaled efficiently for zero-lag IME rendering.
+     */
+    suspend fun saveCustomBackgroundImage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        try {
+            val rawBitmap = appContext.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            } ?: return@withContext null
+
+            val maxDim = 1080
+            val scale = minOf(
+                1f,
+                maxDim.toFloat() / maxOf(rawBitmap.width, rawBitmap.height).coerceAtLeast(1)
+            )
+            val finalBitmap = if (scale < 0.99f) {
+                Bitmap.createScaledBitmap(
+                    rawBitmap,
+                    (rawBitmap.width * scale).toInt().coerceAtLeast(1),
+                    (rawBitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                rawBitmap
+            }
+
+            val dest = File(appContext.filesDir, "keyboard_custom_bg.jpg")
+            FileOutputStream(dest).use { out ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+            if (finalBitmap !== rawBitmap) {
+                finalBitmap.recycle()
+            }
+            rawBitmap.recycle()
+
+            val path = dest.absolutePath
+            updateKeyDesign { it.copy(customBackgroundPath = path) }
+            path
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving custom keyboard background: ${e.message}")
+            null
+        }
+    }
+
+    fun clearCustomBackgroundImage() {
+        val currentPath = _settings.value.keyDesign.customBackgroundPath
+        if (!currentPath.isNullOrEmpty()) {
+            try {
+                File(currentPath).delete()
+            } catch (_: Exception) {
+            }
+        }
+        updateKeyDesign { it.copy(customBackgroundPath = null) }
+    }
+
+    private fun readRecentEmojis(): List<String> {
+        val raw = prefs.getString(K_RECENT_EMOJIS, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split("\u001F").filter { it.isNotEmpty() }.take(MAX_RECENT_EMOJIS)
+    }
+
+    private fun readSettings(): KeyboardSettings {
+        val enabledRaw = prefs.getString(K_ENABLED_LANGS, null)
+        val enabledLangs = if (enabledRaw.isNullOrBlank()) {
+            KeyboardLanguageId.defaultEnabled
+        } else {
+            enabledRaw.split(",")
+                .mapNotNull { name -> KeyboardLanguageId.entries.firstOrNull { it.name == name } }
+                .ifEmpty { KeyboardLanguageId.defaultEnabled }
+        }
+        val activeLang = KeyboardLanguageId.fromNameOrDefault(prefs.getString(K_ACTIVE_LANG, null))
+            .let { if (it in enabledLangs) it else enabledLangs.first() }
+
+        val savedBgPath = prefs.getString(K_BG_PATH, null)?.takeIf { File(it).exists() }
+
+        return KeyboardSettings(
+            showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
+            keypressSoundEnabled = prefs.getBoolean(K_SOUND_ENABLED, false),
+            keypressSoundVolume = prefs.getFloat(K_SOUND_VOLUME, 0.5f).coerceIn(0f, 1f),
+            hapticEnabled = prefs.getBoolean(K_HAPTIC_ENABLED, true),
+            hapticIntensity = prefs.getFloat(K_HAPTIC_INTENSITY, 0.6f).coerceIn(0f, 1f),
+            keyPopupEnabled = prefs.getBoolean(K_KEY_POPUP, true),
+            autoCapitalization = prefs.getBoolean(K_AUTO_CAP, true),
+            doubleSpacePeriod = prefs.getBoolean(K_DOUBLE_SPACE, true),
+            longPressDelayMs = prefs.getInt(K_LONG_PRESS_DELAY, 280).coerceIn(150, 500),
+            swipeDeleteEnabled = prefs.getBoolean(K_SWIPE_DELETE, true),
+            spacebarCursorControl = prefs.getBoolean(K_SPACE_CURSOR, true),
+            heightPreset = KeyboardHeightPreset.fromNameOrDefault(prefs.getString(K_HEIGHT_PRESET, null)),
+            oneHandedMode = OneHandedMode.fromNameOrDefault(prefs.getString(K_ONE_HANDED, null)),
+            enabledLanguages = enabledLangs,
+            activeLanguage = activeLang,
+            selectedThemeId = prefs.getString(K_THEME_ID, "solid_amoled_black") ?: "solid_amoled_black",
+            keyDesign = KeyDesignConfig(
+                showKeyBorders = prefs.getBoolean(K_KEY_BORDERS, true),
+                cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null)),
+                showKeyShadow = prefs.getBoolean(K_KEY_SHADOW, true),
+                customBackgroundPath = savedBgPath,
+                backgroundBlurRadius = prefs.getFloat(K_BG_BLUR, 0f).coerceIn(0f, 25f),
+                backgroundDimOpacity = prefs.getFloat(K_BG_DIM, 0.45f).coerceIn(0f, 0.9f)
+            )
+        )
+    }
+
+    private fun writeSettings(s: KeyboardSettings) {
+        prefs.edit()
+            .putBoolean(K_SHOW_NUMBER_ROW, s.showNumberRow)
+            .putBoolean(K_SOUND_ENABLED, s.keypressSoundEnabled)
+            .putFloat(K_SOUND_VOLUME, s.keypressSoundVolume)
+            .putBoolean(K_HAPTIC_ENABLED, s.hapticEnabled)
+            .putFloat(K_HAPTIC_INTENSITY, s.hapticIntensity)
+            .putBoolean(K_KEY_POPUP, s.keyPopupEnabled)
+            .putBoolean(K_AUTO_CAP, s.autoCapitalization)
+            .putBoolean(K_DOUBLE_SPACE, s.doubleSpacePeriod)
+            .putInt(K_LONG_PRESS_DELAY, s.longPressDelayMs)
+            .putBoolean(K_SWIPE_DELETE, s.swipeDeleteEnabled)
+            .putBoolean(K_SPACE_CURSOR, s.spacebarCursorControl)
+            .putString(K_HEIGHT_PRESET, s.heightPreset.name)
+            .putString(K_ONE_HANDED, s.oneHandedMode.name)
+            .putString(K_ENABLED_LANGS, s.enabledLanguages.joinToString(",") { it.name })
+            .putString(K_ACTIVE_LANG, s.activeLanguage.name)
+            .putString(K_THEME_ID, s.selectedThemeId)
+            .putBoolean(K_KEY_BORDERS, s.keyDesign.showKeyBorders)
+            .putString(K_CORNER_STYLE, s.keyDesign.cornerStyle.name)
+            .putBoolean(K_KEY_SHADOW, s.keyDesign.showKeyShadow)
+            .putString(K_BG_PATH, s.keyDesign.customBackgroundPath)
+            .putFloat(K_BG_BLUR, s.keyDesign.backgroundBlurRadius)
+            .putFloat(K_BG_DIM, s.keyDesign.backgroundDimOpacity)
+            .apply()
+    }
+}

@@ -111,8 +111,8 @@ class OfflineVoiceSessionController(
         activeMode = null
 
         val rawSamples = audioCapture.stopCapture()
-        if (rawSamples.size < AudioBufferProcessor.SAMPLE_RATE_HZ / 5) {
-            val msg = "Recording too short. Speak clearly for at least half a second."
+        if (rawSamples.size < AudioBufferProcessor.SAMPLE_RATE_HZ / 8) {
+            val msg = "Hold or speak a little longer before stopping."
             _state.value = VoiceSessionState.Error(msg)
             onError(msg)
             return
@@ -121,7 +121,12 @@ class OfflineVoiceSessionController(
         _state.value = VoiceSessionState.Processing(mode)
         scope.launch {
             val startMs = System.currentTimeMillis()
-            val prepared = AudioBufferProcessor.prepareForWhisper(rawSamples)
+            // Bypass strict silence filtering for user-triggered mic recordings so soft voices are decoded
+            val prepared = AudioBufferProcessor.prepareForWhisper(
+                samples = rawSamples,
+                sampleRate = AudioBufferProcessor.SAMPLE_RATE_HZ,
+                bypassStrictSilenceTrim = true
+            )
             val result = recognizer.transcribe(
                 samples = prepared,
                 sampleRate = AudioBufferProcessor.SAMPLE_RATE_HZ,

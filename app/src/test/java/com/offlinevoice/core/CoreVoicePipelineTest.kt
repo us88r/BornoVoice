@@ -1,5 +1,12 @@
 package com.offlinevoice.core
 
+import com.offlinevoice.core.keyboard.EmojiCatalog
+import com.offlinevoice.core.keyboard.KeyboardLanguageId
+import com.offlinevoice.core.keyboard.KeyboardLayer
+import com.offlinevoice.core.keyboard.KeyboardLayoutProvider
+import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
+import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.ThemeCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -45,19 +52,24 @@ class CoreVoicePipelineTest {
     }
 
     @Test
-    fun audioBufferProcessorNormalizesPcm16AndTrimsSilence() {
+    fun audioBufferProcessorNormalizesPcm16AndPreservesSoftManualSpeech() {
         val pcm = shortArrayOf(0, 16384, -16384, 32767)
         val floats = AudioBufferProcessor.pcm16ToFloat32(pcm)
         assertEquals(0f, floats[0], 0.001f)
         assertEquals(0.5f, floats[1], 0.001f)
         assertEquals(-0.5f, floats[2], 0.001f)
 
-        val padded = FloatArray(16000) { idx ->
-            if (idx in 6000..9000) 0.25f else 0f
+        // Quiet speech must never be discarded when bypassStrictSilenceTrim is true
+        val quietSpeech = FloatArray(8000) { idx ->
+            if (idx % 2 == 0) 0.005f else -0.005f
         }
-        val trimmed = AudioBufferProcessor.prepareForWhisper(padded)
-        assertTrue(trimmed.size < padded.size)
-        assertTrue(trimmed.isNotEmpty())
+        val prepared = AudioBufferProcessor.prepareForWhisper(
+            samples = quietSpeech,
+            bypassStrictSilenceTrim = true
+        )
+        assertEquals(quietSpeech.size, prepared.size)
+        // Soft speech should also receive gentle safe boost
+        assertTrue(prepared.maxOf { kotlin.math.abs(it) } > 0.02f)
     }
 
     @Test
@@ -75,5 +87,43 @@ class CoreVoicePipelineTest {
         assertTrue(ready.isReady)
         assertEquals(3, ready.presentCount)
         assertTrue(ready.missingFileNames.isEmpty())
+    }
+
+    @Test
+    fun phoneticEnginesConvertBanglaHindiAndJapanese() {
+        assertEquals("আমি", PhoneticEngine.primaryConversion("ami", KeyboardLanguageId.BN_AVRO))
+        assertEquals("ভালো", PhoneticEngine.primaryConversion("bhalo", KeyboardLanguageId.BN_AVRO))
+        assertEquals("আছি", PhoneticEngine.primaryConversion("achi", KeyboardLanguageId.BN_AVRO))
+        assertEquals("नमस्ते", PhoneticEngine.primaryConversion("namaste", KeyboardLanguageId.HI_PHONETIC))
+        assertEquals("こんにちは", PhoneticEngine.primaryConversion("konnichiwa", KeyboardLanguageId.JAPANESE))
+    }
+
+    @Test
+    fun themeCatalogContainsOver100ThemesAcrossAllCategories() {
+        assertTrue(KeyboardThemeCatalog.allThemes.size >= 100)
+        assertEquals(
+            KeyboardThemeCatalog.allThemes.size,
+            KeyboardThemeCatalog.allThemes.map { it.id }.distinct().size
+        )
+        ThemeCategory.entries.forEach { cat ->
+            assertTrue(KeyboardThemeCatalog.byCategory(cat).size >= 15)
+        }
+    }
+
+    @Test
+    fun allTwelveLanguagesBuildValidKeyRows() {
+        KeyboardLanguageId.entries.forEach { lang ->
+            val rows = KeyboardLayoutProvider.buildRows(lang, KeyboardLayer.NORMAL, showNumberRow = true)
+            assertEquals(5, rows.size)
+            val shiftedRows = KeyboardLayoutProvider.buildRows(lang, KeyboardLayer.SHIFT, showNumberRow = false)
+            assertEquals(4, shiftedRows.size)
+        }
+    }
+
+    @Test
+    fun emojiCatalogSupportsSearchAndCurrencies() {
+        assertTrue(EmojiCatalog.search("taka").any { it.glyph == "৳" })
+        assertTrue(EmojiCatalog.search("bangladesh").any { it.glyph == "🇧🇩" })
+        assertTrue(EmojiCatalog.search("kaomoji").isNotEmpty())
     }
 }

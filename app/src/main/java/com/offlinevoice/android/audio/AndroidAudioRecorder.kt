@@ -7,8 +7,6 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.offlinevoice.core.AudioBufferProcessor
@@ -20,8 +18,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Android microphone recorder capturing 16,000 Hz, 16-bit PCM Mono audio
- * with hardware AcousticEchoCanceler and NoiseSuppressor enabled when available.
+ * Android microphone recorder capturing 16,000 Hz, 16-bit PCM Mono audio.
+ *
+ * Uses [MediaRecorder.AudioSource.MIC] directly and bypasses aggressive OEM hardware
+ * AcousticEchoCanceler / NoiseSuppressor filters so normal speech is never attenuated
+ * or muted before reaching the offline Sherpa-ONNX Whisper recognizer.
  */
 class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
 
@@ -30,7 +31,7 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
         private const val SAMPLE_RATE = AudioBufferProcessor.SAMPLE_RATE_HZ
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
-        private const val CHUNK_SAMPLES = 1600 // 100ms chunks at 16 kHz
+        private const val CHUNK_SAMPLES = 800 // 50ms chunks at 16 kHz for snappy waveform updates
     }
 
     private val accumulator = PcmAudioAccumulator(sampleRate = SAMPLE_RATE)
@@ -46,20 +47,17 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
     private var audioRecord: AudioRecord? = null
 
     @Volatile
-    private var echoCanceler: AcousticEchoCanceler? = null
-
-    @Volatile
-    private var noiseSuppressor: NoiseSuppressor? = null
-
-    @Volatile
     private var captureThread: Thread? = null
+
+    fun hasRecordPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }
 
     @SuppressLint("MissingPermission")
     override fun startCapture(onError: (String) -> Unit): Boolean {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            onError("Microphone permission is required to record voice.")
+        if (!hasRecordPermission()) {
+            onError("Microphone permission is required. Grant Microphone access in BornoVoice.")
             return false
         }
 
@@ -77,17 +75,16 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
             return false
         }
 
-        val bufferSizeBytes = maxOf(minBufBytes * 2, CHUNK_SAMPLES * 2 * 4)
+        val bufferSizeBytes = maxOf(minBufBytes * 2, CHUNK_SAMPLES * 2 * 6)
         val recorder = createRecorder(bufferSizeBytes)
         if (recorder == null || recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder?.release()
             capturingFlag.set(false)
-            onError("Could not initialize Android AudioRecord.")
+            onError("Could not initialize microphone recorder.")
             return false
         }
 
         audioRecord = recorder
-        attachAudioEffects(recorder.audioSessionId)
 
         try {
             recorder.startRecording()
@@ -107,6 +104,7 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
                 while (capturingFlag.get()) {
                     val read = recorder.read(shortChunk, 0, shortChunk.size)
                     if (read > 0) {
+                        // Convert 16-bit PCM ShortArray -> normalized FloatArray [-1.0f, 1.0f] (/ 32768.0f)
                         val floatChunk = AudioBufferProcessor.pcm16ToFloat32(shortChunk, read)
                         _waveformBars.value = accumulator.append(floatChunk)
                     } else if (read < 0) {
@@ -157,9 +155,11 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
 
     @SuppressLint("MissingPermission")
     private fun createRecorder(bufferSizeBytes: Int): AudioRecord? {
+        // Prioritize raw MIC source so device AGC/attenuation does not mute quiet speech.
         val sources = listOf(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.DEFAULT,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION
         )
         for (source in sources) {
             try {
@@ -181,41 +181,7 @@ class AndroidAudioRecorder(private val context: Context) : AudioCaptureSource {
         return null
     }
 
-    private fun attachAudioEffects(sessionId: Int) {
-        try {
-            if (AcousticEchoCanceler.isAvailable()) {
-                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
-                    enabled = true
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "AcousticEchoCanceler could not be enabled: ${e.message}")
-        }
-
-        try {
-            if (NoiseSuppressor.isAvailable()) {
-                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
-                    enabled = true
-                }
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "NoiseSuppressor could not be enabled: ${e.message}")
-        }
-    }
-
     private fun cleanupHardware() {
-        try {
-            echoCanceler?.release()
-        } catch (_: Exception) {
-        }
-        echoCanceler = null
-
-        try {
-            noiseSuppressor?.release()
-        } catch (_: Exception) {
-        }
-        noiseSuppressor = null
-
         try {
             audioRecord?.release()
         } catch (_: Exception) {

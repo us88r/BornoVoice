@@ -15,6 +15,12 @@ import com.offlinevoice.core.OfflineVoiceSessionController
 import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
 import com.offlinevoice.core.VoiceSettings
+import com.offlinevoice.core.keyboard.ClipboardItem
+import com.offlinevoice.core.keyboard.KeyCornerStyle
+import com.offlinevoice.core.keyboard.KeyboardHeightPreset
+import com.offlinevoice.core.keyboard.KeyboardLanguageId
+import com.offlinevoice.core.keyboard.KeyboardSettings
+import com.offlinevoice.core.keyboard.OneHandedMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,15 +28,20 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class WorkspaceScreen {
-    MODEL_SETUP,
-    HOME
+enum class WorkspaceTab(val label: String) {
+    HOME("Voice"),
+    THEMES("Themes"),
+    CLIPBOARD("Clipboard"),
+    SETTINGS("Settings")
 }
 
 data class VoiceWorkspaceUiState(
-    val currentScreen: WorkspaceScreen,
+    val showModelSetup: Boolean,
+    val selectedTab: WorkspaceTab = WorkspaceTab.HOME,
     val modelStatus: ModelFilesStatus,
     val settings: VoiceSettings = VoiceSettings(),
+    val keyboardSettings: KeyboardSettings = KeyboardSettings(),
+    val clipboardItems: List<ClipboardItem> = emptyList(),
     val systemStatus: SystemIntegrationStatus,
     val sessionState: VoiceSessionState = VoiceSessionState.Idle,
     val testPadText: String = "",
@@ -55,12 +66,11 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     private val _uiState = MutableStateFlow(
         VoiceWorkspaceUiState(
-            currentScreen = if (initialModelStatus.isReady) {
-                WorkspaceScreen.HOME
-            } else {
-                WorkspaceScreen.MODEL_SETUP
-            },
+            showModelSetup = !initialModelStatus.isReady,
+            selectedTab = WorkspaceTab.HOME,
             modelStatus = initialModelStatus,
+            keyboardSettings = container.keyboardPreferences.settings.value,
+            clipboardItems = container.clipboardHistory.items.value,
             systemStatus = SystemStatusChecker.check(
                 appContext,
                 FloatingMicOverlayService.isRunning.value
@@ -74,26 +84,50 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             combine(
                 container.modelFileManager.status,
                 container.settingsRepository.settingsFlow,
-                sessionController.state,
-                FloatingMicOverlayService.isRunning,
-                VoiceAccessibilityService.isRunning
-            ) { modelStatus, settings, sessionState, overlayRunning, _ ->
-                Triple(modelStatus, settings, Pair(sessionState, overlayRunning))
-            }.collect { (modelStatus, settings, pair) ->
-                val (sessionState, overlayRunning) = pair
+                container.keyboardPreferences.settings,
+                container.clipboardHistory.items,
+                sessionController.state
+            ) { modelStatus, voiceSettings, kbSettings, clips, sessionState ->
+                Snapshot(modelStatus, voiceSettings, kbSettings, clips, sessionState)
+            }.collect { snap ->
                 _uiState.update { prev ->
                     prev.copy(
-                        modelStatus = modelStatus,
-                        settings = settings,
-                        sessionState = sessionState,
-                        systemStatus = SystemStatusChecker.check(appContext, overlayRunning)
+                        modelStatus = snap.modelStatus,
+                        settings = snap.voiceSettings,
+                        keyboardSettings = snap.kbSettings,
+                        clipboardItems = snap.clips,
+                        sessionState = snap.sessionState,
+                        systemStatus = SystemStatusChecker.check(
+                            appContext,
+                            FloatingMicOverlayService.isRunning.value
+                        )
                     )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            combine(
+                FloatingMicOverlayService.isRunning,
+                VoiceAccessibilityService.isRunning
+            ) { overlayRunning, _ -> overlayRunning }.collect { overlayRunning ->
+                _uiState.update { prev ->
+                    prev.copy(systemStatus = SystemStatusChecker.check(appContext, overlayRunning))
                 }
             }
         }
     }
 
+    private data class Snapshot(
+        val modelStatus: ModelFilesStatus,
+        val voiceSettings: VoiceSettings,
+        val kbSettings: KeyboardSettings,
+        val clips: List<ClipboardItem>,
+        val sessionState: VoiceSessionState
+    )
+
     fun refreshSystemStatus() {
+        container.clipboardHistory.syncSystemClipboard()
         val modelStatus = container.modelFileManager.refreshStatus()
         _uiState.update { prev ->
             prev.copy(
@@ -106,17 +140,25 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    fun selectTab(tab: WorkspaceTab) {
+        _uiState.update { it.copy(selectedTab = tab, showModelSetup = false, feedbackBanner = null) }
+    }
+
     fun openModelSetup() {
-        _uiState.update { it.copy(currentScreen = WorkspaceScreen.MODEL_SETUP, feedbackBanner = null) }
+        _uiState.update { it.copy(showModelSetup = true, feedbackBanner = null) }
     }
 
     fun openHome() {
-        _uiState.update { it.copy(currentScreen = WorkspaceScreen.HOME, feedbackBanner = null) }
+        _uiState.update { it.copy(showModelSetup = false, feedbackBanner = null) }
     }
 
     fun dismissBanner() {
         _uiState.update { it.copy(feedbackBanner = null) }
     }
+
+    // -------------------------------------------------------------------------
+    // Offline Model Management
+    // -------------------------------------------------------------------------
 
     fun copyModelsFromAssets() {
         if (_uiState.value.isImportingModels) return
@@ -208,6 +250,10 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Offline Test Pad & Voice Capture
+    // -------------------------------------------------------------------------
+
     fun onMicButtonPressed(mode: VoiceMode) {
         val currentSession = _uiState.value.sessionState
         when (currentSession) {
@@ -219,9 +265,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                     sessionController.startListening(mode)
                 }
             }
-            is VoiceSessionState.Processing -> {
-                // Local inference in progress
-            }
+            is VoiceSessionState.Processing -> Unit
             is VoiceSessionState.Idle,
             is VoiceSessionState.Error -> {
                 sessionController.clearError()
@@ -250,6 +294,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                 }
                 if (settings.autoCopyToClipboard) {
                     ClipboardHelper.copyText(appContext, "BornoVoice", result.formattedText)
+                    container.clipboardHistory.addClip(result.formattedText)
                     _uiState.update { it.copy(feedbackBanner = "Copied offline result to clipboard.") }
                 }
             }
@@ -268,7 +313,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         val text = _uiState.value.testPadText
         if (text.isBlank()) return
         ClipboardHelper.copyText(appContext, "BornoVoice Test Pad", text)
-        _uiState.update { it.copy(feedbackBanner = "Test Pad text copied to clipboard.") }
+        container.clipboardHistory.addClip(text)
+        _uiState.update { it.copy(feedbackBanner = "Test Pad text copied & saved to Clipboard.") }
     }
 
     fun copyModelPathToClipboard() {
@@ -277,16 +323,16 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         _uiState.update { it.copy(feedbackBanner = "Copied model path: $path") }
     }
 
+    // -------------------------------------------------------------------------
+    // Voice Settings & Floating Bubble
+    // -------------------------------------------------------------------------
+
     fun setAutoPunctuation(enabled: Boolean) {
-        viewModelScope.launch {
-            container.settingsRepository.setAutoPunctuation(enabled)
-        }
+        viewModelScope.launch { container.settingsRepository.setAutoPunctuation(enabled) }
     }
 
     fun setAutoCopyToClipboard(enabled: Boolean) {
-        viewModelScope.launch {
-            container.settingsRepository.setAutoCopyToClipboard(enabled)
-        }
+        viewModelScope.launch { container.settingsRepository.setAutoCopyToClipboard(enabled) }
     }
 
     fun toggleFloatingBubble(shouldRun: Boolean) {
@@ -299,6 +345,148 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             FloatingMicOverlayService.stop(appContext)
         }
         refreshSystemStatus()
+    }
+
+    // -------------------------------------------------------------------------
+    // Theme Gallery & Key Design Customization
+    // -------------------------------------------------------------------------
+
+    fun selectTheme(themeId: String) {
+        container.keyboardPreferences.selectTheme(themeId)
+    }
+
+    fun setShowKeyBorders(enabled: Boolean) {
+        container.keyboardPreferences.updateKeyDesign { it.copy(showKeyBorders = enabled) }
+    }
+
+    fun setKeyCornerStyle(style: KeyCornerStyle) {
+        container.keyboardPreferences.updateKeyDesign { it.copy(cornerStyle = style) }
+    }
+
+    fun setShowKeyShadow(enabled: Boolean) {
+        container.keyboardPreferences.updateKeyDesign { it.copy(showKeyShadow = enabled) }
+    }
+
+    fun setBackgroundBlur(radius: Float) {
+        container.keyboardPreferences.updateKeyDesign { it.copy(backgroundBlurRadius = radius.coerceIn(0f, 25f)) }
+    }
+
+    fun setBackgroundDimOpacity(opacity: Float) {
+        container.keyboardPreferences.updateKeyDesign { it.copy(backgroundDimOpacity = opacity.coerceIn(0f, 0.9f)) }
+    }
+
+    fun importCustomBackgroundPhoto(uri: Uri) {
+        viewModelScope.launch {
+            val savedPath = container.keyboardPreferences.saveCustomBackgroundImage(uri)
+            _uiState.update {
+                it.copy(
+                    feedbackBanner = if (savedPath != null) {
+                        "Custom keyboard background applied."
+                    } else {
+                        "Unable to load selected image."
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearCustomBackgroundPhoto() {
+        container.keyboardPreferences.clearCustomBackgroundImage()
+        _uiState.update { it.copy(feedbackBanner = "Custom keyboard background removed.") }
+    }
+
+    // -------------------------------------------------------------------------
+    // Clipboard Manager Actions
+    // -------------------------------------------------------------------------
+
+    fun syncClipboard() {
+        container.clipboardHistory.syncSystemClipboard()
+    }
+
+    fun addManualClip(text: String) {
+        if (text.isBlank()) return
+        container.clipboardHistory.addClip(text)
+    }
+
+    fun togglePinClip(id: String) {
+        container.clipboardHistory.togglePin(id)
+    }
+
+    fun deleteClip(id: String) {
+        container.clipboardHistory.deleteClip(id)
+    }
+
+    fun clearUnpinnedClips() {
+        container.clipboardHistory.clearUnpinned()
+    }
+
+    fun copyClipToSystem(text: String) {
+        ClipboardHelper.copyText(appContext, "BornoVoice Clip", text)
+        _uiState.update { it.copy(feedbackBanner = "Clip copied to clipboard.") }
+    }
+
+    // -------------------------------------------------------------------------
+    // Comprehensive Keyboard Settings
+    // -------------------------------------------------------------------------
+
+    fun setShowNumberRow(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(showNumberRow = enabled) }
+    }
+
+    fun setKeypressSoundEnabled(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(keypressSoundEnabled = enabled) }
+    }
+
+    fun setKeypressSoundVolume(volume: Float) {
+        container.keyboardPreferences.updateSettings { it.copy(keypressSoundVolume = volume.coerceIn(0f, 1f)) }
+    }
+
+    fun setHapticEnabled(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(hapticEnabled = enabled) }
+    }
+
+    fun setHapticIntensity(intensity: Float) {
+        container.keyboardPreferences.updateSettings { it.copy(hapticIntensity = intensity.coerceIn(0f, 1f)) }
+    }
+
+    fun setKeyPopupEnabled(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(keyPopupEnabled = enabled) }
+    }
+
+    fun setAutoCapitalization(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(autoCapitalization = enabled) }
+    }
+
+    fun setDoubleSpacePeriod(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(doubleSpacePeriod = enabled) }
+    }
+
+    fun setLongPressDelayMs(delayMs: Int) {
+        container.keyboardPreferences.updateSettings { it.copy(longPressDelayMs = delayMs.coerceIn(150, 500)) }
+    }
+
+    fun setSwipeDeleteEnabled(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(swipeDeleteEnabled = enabled) }
+    }
+
+    fun setSpacebarCursorControl(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(spacebarCursorControl = enabled) }
+    }
+
+    fun setKeyboardHeightPreset(preset: KeyboardHeightPreset) {
+        container.keyboardPreferences.updateSettings { it.copy(heightPreset = preset) }
+    }
+
+    fun setOneHandedMode(mode: OneHandedMode) {
+        container.keyboardPreferences.updateSettings { it.copy(oneHandedMode = mode) }
+    }
+
+    fun toggleLanguageEnabled(language: KeyboardLanguageId, enabled: Boolean) {
+        container.keyboardPreferences.toggleLanguageEnabled(language, enabled)
+    }
+
+    fun setActiveLanguage(language: KeyboardLanguageId) {
+        container.keyboardPreferences.setActiveLanguage(language)
     }
 
     override fun onCleared() {

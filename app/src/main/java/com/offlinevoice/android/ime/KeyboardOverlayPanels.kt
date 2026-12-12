@@ -1,0 +1,523 @@
+package com.offlinevoice.android.ime
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.offlinevoice.core.keyboard.ClipboardItem
+import com.offlinevoice.core.keyboard.EmojiCatalog
+import com.offlinevoice.core.keyboard.EmojiCategory
+import com.offlinevoice.core.keyboard.EmojiSkinTone
+import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
+import com.offlinevoice.core.keyboard.KeyboardThemeSpec
+import com.offlinevoice.core.keyboard.ThemeCategory
+
+/**
+ * Modular sub-panel views rendered inside VoiceKeyboardIME:
+ * 1. Clipboard Manager Panel (up to 50 items, Pin/Lock, Delete, Clear Unpinned)
+ * 2. Categorized Emoji & Symbol Panel (9 tabs, quick search tags, skin tone selector, Math/Currency/Kaomoji)
+ * 3. Quick Theme Picker Panel (all 105 themes filterable by category)
+ */
+object KeyboardOverlayPanels {
+
+    fun buildClipboardPanel(
+        context: Context,
+        theme: KeyboardThemeSpec,
+        items: List<ClipboardItem>,
+        onPaste: (ClipboardItem) -> Unit,
+        onTogglePin: (ClipboardItem) -> Unit,
+        onDelete: (ClipboardItem) -> Unit,
+        onClearUnpinned: () -> Unit,
+        onClose: () -> Unit
+    ): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(theme.bgStart.toInt())
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 236)
+            )
+        }
+
+        // Header row
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 36)
+            ).apply { bottomMargin = dp(context, 6) }
+        }
+
+        val title = TextView(context).apply {
+            text = "Clipboard (${items.size}/50)"
+            setTextColor(theme.keyText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val clearBtn = createChip(context, "Clear Unpinned", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
+            onClearUnpinned()
+        }
+        val closeBtn = createChip(context, "ABC", theme.accent.toInt(), contrastText(theme.accent.toInt())) {
+            onClose()
+        }
+
+        header.addView(title)
+        header.addView(clearBtn)
+        header.addView(closeBtn)
+        root.addView(header)
+
+        if (items.isEmpty()) {
+            val empty = TextView(context).apply {
+                text = "Copied text will appear here automatically.\nTap any item to paste, or pin important clips."
+                gravity = Gravity.CENTER
+                setTextColor(theme.keySubText.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                )
+            }
+            root.addView(empty)
+            return root
+        }
+
+        val scroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val listCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        for (item in items) {
+            val card = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(
+                    context,
+                    theme.keyBg.toInt(),
+                    10f,
+                    if (item.isPinned) theme.accent.toInt() else theme.keyBorder.toInt()
+                )
+                setPadding(dp(context, 10), dp(context, 8), dp(context, 6), dp(context, 8))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(context, 6) }
+            }
+
+            val textTv = TextView(context).apply {
+                text = item.text
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(theme.keyText.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { onPaste(item) }
+            }
+
+            val pinBtn = TextView(context).apply {
+                text = if (item.isPinned) "📌" else "📍"
+                gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                alpha = if (item.isPinned) 1f else 0.55f
+                setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
+                setOnClickListener { onTogglePin(item) }
+            }
+
+            val delBtn = TextView(context).apply {
+                text = "✕"
+                gravity = Gravity.CENTER
+                setTextColor(theme.keySubText.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(context, 8), dp(context, 4), dp(context, 8), dp(context, 4))
+                setOnClickListener { onDelete(item) }
+            }
+
+            card.addView(textTv)
+            card.addView(pinBtn)
+            card.addView(delBtn)
+            listCol.addView(card)
+        }
+
+        scroll.addView(listCol)
+        root.addView(scroll)
+        return root
+    }
+
+    fun buildEmojiPanel(
+        context: Context,
+        theme: KeyboardThemeSpec,
+        selectedCategory: EmojiCategory,
+        searchQuery: String,
+        skinTone: EmojiSkinTone,
+        recentEmojis: List<String>,
+        onSelectCategory: (EmojiCategory) -> Unit,
+        onSearchQueryChange: (String) -> Unit,
+        onSelectSkinTone: (EmojiSkinTone) -> Unit,
+        onEmojiTap: (String) -> Unit,
+        onBackspace: () -> Unit,
+        onClose: () -> Unit
+    ): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(theme.bgStart.toInt())
+            setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 250)
+            )
+        }
+
+        // Quick Search filter chips row + Skin tone selector (for People tab)
+        val filterScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 34)
+            ).apply { bottomMargin = dp(context, 4) }
+        }
+        val filterRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        if (selectedCategory == EmojiCategory.PEOPLE && searchQuery.isEmpty()) {
+            for (tone in EmojiSkinTone.entries) {
+                val active = tone == skinTone
+                filterRow.addView(
+                    createChip(
+                        context,
+                        tone.preview,
+                        if (active) theme.accent.toInt() else theme.functionalKeyBg.toInt(),
+                        theme.keyText.toInt()
+                    ) { onSelectSkinTone(tone) }
+                )
+            }
+        } else {
+            val quickTags = listOf("All", "love", "laugh", "sad", "fire", "hand", "flag", "food", "taka", "kaomoji")
+            for (tag in quickTags) {
+                val isAll = tag == "All"
+                val active = (isAll && searchQuery.isEmpty()) || searchQuery.equals(tag, ignoreCase = true)
+                filterRow.addView(
+                    createChip(
+                        context,
+                        if (isAll) "🔍 All" else "#$tag",
+                        if (active) theme.accent.toInt() else theme.functionalKeyBg.toInt(),
+                        if (active) contrastText(theme.accent.toInt()) else theme.keyText.toInt()
+                    ) {
+                        onSearchQueryChange(if (isAll) "" else tag)
+                    }
+                )
+            }
+        }
+        filterScroll.addView(filterRow)
+        root.addView(filterScroll)
+
+        // Emoji grid body
+        val entries = if (searchQuery.isNotBlank()) {
+            EmojiCatalog.search(searchQuery)
+        } else {
+            EmojiCatalog.byCategory(selectedCategory, recentEmojis)
+        }
+
+        val gridScroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val gridCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val isKaomojiTab = selectedCategory == EmojiCategory.MATH_KAOMOJI && searchQuery.isEmpty()
+        val cols = if (isKaomojiTab) 4 else 8
+
+        entries.chunked(cols).forEach { chunk ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(context, 40)
+                )
+            }
+            for (entry in chunk) {
+                val rendered = entry.render(skinTone)
+                val cell = TextView(context).apply {
+                    text = rendered
+                    gravity = Gravity.CENTER
+                    setTextColor(theme.keyText.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (rendered.length > 3) 12.5f else 22f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                    setOnClickListener { onEmojiTap(rendered) }
+                }
+                row.addView(cell)
+            }
+            repeat(cols - chunk.size) {
+                row.addView(View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                })
+            }
+            gridCol.addView(row)
+        }
+        gridScroll.addView(gridCol)
+        root.addView(gridScroll)
+
+        // Category Tabs + ABC + Backspace footer
+        val footer = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 40)
+            ).apply { topMargin = dp(context, 4) }
+        }
+
+        footer.addView(createChip(context, "ABC", theme.accent.toInt(), contrastText(theme.accent.toInt())) {
+            onClose()
+        })
+
+        val tabsScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+        val tabsRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        for (cat in EmojiCategory.entries) {
+            val active = cat == selectedCategory && searchQuery.isEmpty()
+            val tabBtn = TextView(context).apply {
+                text = cat.tabIcon
+                gravity = Gravity.CENTER
+                setTextColor(if (active) theme.accent.toInt() else theme.keySubText.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, if (cat == EmojiCategory.MATH_KAOMOJI) 12.5f else 17f)
+                typeface = if (active) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                background = if (active) rounded(context, theme.functionalKeyBg.toInt(), 8f, theme.accent.toInt()) else null
+                setPadding(dp(context, 9), dp(context, 4), dp(context, 9), dp(context, 4))
+                setOnClickListener { onSelectCategory(cat) }
+            }
+            tabsRow.addView(tabBtn)
+        }
+        tabsScroll.addView(tabsRow)
+        footer.addView(tabsScroll)
+
+        footer.addView(createChip(context, "⌫", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
+            onBackspace()
+        })
+
+        root.addView(footer)
+        return root
+    }
+
+    fun buildQuickThemePanel(
+        context: Context,
+        currentTheme: KeyboardThemeSpec,
+        selectedCategory: ThemeCategory,
+        onSelectCategory: (ThemeCategory) -> Unit,
+        onSelectTheme: (KeyboardThemeSpec) -> Unit,
+        onOpenFullGallery: () -> Unit,
+        onClose: () -> Unit
+    ): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(currentTheme.bgStart.toInt())
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 246)
+            )
+        }
+
+        // Header
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 34)
+            ).apply { bottomMargin = dp(context, 6) }
+        }
+        val title = TextView(context).apply {
+            text = "Themes (${KeyboardThemeCatalog.allThemes.size})"
+            setTextColor(currentTheme.keyText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        header.addView(title)
+        header.addView(createChip(context, "Customize", currentTheme.functionalKeyBg.toInt(), currentTheme.keyText.toInt()) {
+            onOpenFullGallery()
+        })
+        header.addView(createChip(context, "Done", currentTheme.accent.toInt(), contrastText(currentTheme.accent.toInt())) {
+            onClose()
+        })
+        root.addView(header)
+
+        // Category pills
+        val catScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 34)
+            ).apply { bottomMargin = dp(context, 6) }
+        }
+        val catRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        for (cat in ThemeCategory.entries) {
+            val active = cat == selectedCategory
+            catRow.addView(
+                createChip(
+                    context,
+                    cat.label,
+                    if (active) currentTheme.accent.toInt() else currentTheme.functionalKeyBg.toInt(),
+                    if (active) contrastText(currentTheme.accent.toInt()) else currentTheme.keyText.toInt()
+                ) { onSelectCategory(cat) }
+            )
+        }
+        catScroll.addView(catRow)
+        root.addView(catScroll)
+
+        // Swatch Grid (3 columns)
+        val themes = KeyboardThemeCatalog.byCategory(selectedCategory)
+        val scroll = ScrollView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+        val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+
+        themes.chunked(3).forEach { rowItems ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(context, 56)
+                ).apply { bottomMargin = dp(context, 6) }
+            }
+            for (spec in rowItems) {
+                val isSelected = spec.id == currentTheme.id
+                val swatch = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = GradientDrawable(
+                        GradientDrawable.Orientation.TL_BR,
+                        intArrayOf(spec.bgStart.toInt(), spec.bgEnd.toInt())
+                    ).apply {
+                        cornerRadius = dp(context, 10).toFloat()
+                        setStroke(
+                            dp(context, if (isSelected) 2 else 1),
+                            if (isSelected) spec.accent.toInt() else spec.keyBorder.toInt()
+                        )
+                    }
+                    setPadding(dp(context, 6), dp(context, 4), dp(context, 6), dp(context, 4))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        1f
+                    ).apply {
+                        marginStart = dp(context, 3)
+                        marginEnd = dp(context, 3)
+                    }
+                    setOnClickListener { onSelectTheme(spec) }
+                }
+
+                // Mini key preview dots
+                val keyBar = View(context).apply {
+                    background = rounded(context, spec.keyBg.toInt(), 4f, spec.keyBorder.toInt())
+                    layoutParams = LinearLayout.LayoutParams(dp(context, 44), dp(context, 10)).apply {
+                        bottomMargin = dp(context, 4)
+                    }
+                }
+                val nameTv = TextView(context).apply {
+                    text = if (isSelected) "✓ ${spec.name}" else spec.name
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setTextColor(spec.keyText.toInt())
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    typeface = if (isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                }
+
+                swatch.addView(keyBar)
+                swatch.addView(nameTv)
+                row.addView(swatch)
+            }
+            repeat(3 - rowItems.size) {
+                row.addView(View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+                })
+            }
+            col.addView(row)
+        }
+        scroll.addView(col)
+        root.addView(scroll)
+        return root
+    }
+
+    private fun createChip(
+        context: Context,
+        label: String,
+        bgColor: Int,
+        textColor: Int,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(context).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(textColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(context, 10), dp(context, 5), dp(context, 10), dp(context, 5))
+            background = rounded(context, bgColor, 8f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(context, 6) }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun rounded(context: Context, fill: Int, radiusDp: Float, stroke: Int? = null): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(context, radiusDp.toInt()).toFloat()
+            setColor(fill)
+            if (stroke != null) setStroke(dp(context, 1), stroke)
+        }
+    }
+
+    private fun contrastText(bgColor: Int): Int {
+        return if (Color.luminance(bgColor) > 0.55f) 0xFF0B0F0E.toInt() else 0xFFFFFFFF.toInt()
+    }
+
+    private fun dp(context: Context, value: Int): Int =
+        TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            context.resources.displayMetrics
+        ).toInt()
+}

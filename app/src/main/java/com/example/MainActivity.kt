@@ -1,20 +1,46 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -22,26 +48,52 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.BornoVoiceTheme
 import com.offlinevoice.android.ui.VoiceWorkspaceViewModel
-import com.offlinevoice.android.ui.WorkspaceScreen
+import com.offlinevoice.android.ui.WorkspaceTab
+import com.offlinevoice.android.ui.screens.ClipboardManagerScreen
+import com.offlinevoice.android.ui.screens.KeyboardSettingsScreen
 import com.offlinevoice.android.ui.screens.ModelSetupScreen
+import com.offlinevoice.android.ui.screens.ThemeGalleryScreen
 import com.offlinevoice.android.ui.screens.VoiceHomeScreen
 import com.offlinevoice.android.util.SystemStatusChecker
 import com.offlinevoice.core.VoiceMode
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_DESTINATION = "borno_voice_destination"
+        const val DEST_THEMES = "themes"
+        const val DEST_SETTINGS = "settings"
+        const val DEST_CLIPBOARD = "clipboard"
+        const val DEST_MODEL_SETUP = "model_setup"
+    }
+
+    private var externalDestination by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        externalDestination = intent?.getStringExtra(EXTRA_DESTINATION)
         setContent {
             BornoVoiceTheme {
-                BornoVoiceRoot()
+                BornoVoiceRoot(
+                    externalDestination = externalDestination,
+                    onDestinationConsumed = { externalDestination = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        externalDestination = intent.getStringExtra(EXTRA_DESTINATION)
     }
 }
 
 @Composable
 private fun BornoVoiceRoot(
+    externalDestination: String?,
+    onDestinationConsumed: () -> Unit,
     viewModel: VoiceWorkspaceViewModel = viewModel()
 ) {
     val context = LocalContext.current
@@ -50,6 +102,18 @@ private fun BornoVoiceRoot(
 
     var pendingVoiceMode by remember { mutableStateOf<VoiceMode?>(null) }
     var pendingStartBubble by remember { mutableStateOf(false) }
+
+    LaunchedEffect(externalDestination) {
+        when (externalDestination) {
+            MainActivity.DEST_THEMES -> viewModel.selectTab(WorkspaceTab.THEMES)
+            MainActivity.DEST_SETTINGS -> viewModel.selectTab(WorkspaceTab.SETTINGS)
+            MainActivity.DEST_CLIPBOARD -> viewModel.selectTab(WorkspaceTab.CLIPBOARD)
+            MainActivity.DEST_MODEL_SETUP -> viewModel.openModelSetup()
+        }
+        if (externalDestination != null) {
+            onDestinationConsumed()
+        }
+    }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -73,7 +137,6 @@ private fun BornoVoiceRoot(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
-        // Foreground microphone service can start even if notification is optional; proceed cleanly.
         if (pendingStartBubble) {
             pendingStartBubble = false
             viewModel.toggleFloatingBubble(true)
@@ -96,6 +159,15 @@ private fun BornoVoiceRoot(
         }
     }
 
+    // Zero-permission Android Photo Picker for custom keyboard background photo
+    val backgroundPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomBackgroundPhoto(uri)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -108,68 +180,162 @@ private fun BornoVoiceRoot(
         }
     }
 
-    when (uiState.currentScreen) {
-        WorkspaceScreen.MODEL_SETUP -> {
-            ModelSetupScreen(
-                uiState = uiState,
-                onCopyFromAssets = viewModel::copyModelsFromAssets,
-                onImportFiles = { importFilesLauncher.launch(arrayOf("*/*")) },
-                onImportFolder = { importFolderLauncher.launch(null) },
-                onRescan = viewModel::rescanModelDirectory,
-                onCopyPath = viewModel::copyModelPathToClipboard,
-                onContinueToHome = viewModel::openHome
-            )
-        }
+    if (uiState.showModelSetup) {
+        ModelSetupScreen(
+            uiState = uiState,
+            onCopyFromAssets = viewModel::copyModelsFromAssets,
+            onImportFiles = { importFilesLauncher.launch(arrayOf("*/*")) },
+            onImportFolder = { importFolderLauncher.launch(null) },
+            onRescan = viewModel::rescanModelDirectory,
+            onCopyPath = viewModel::copyModelPathToClipboard,
+            onContinueToHome = viewModel::openHome
+        )
+        return
+    }
 
-        WorkspaceScreen.HOME -> {
-            VoiceHomeScreen(
-                uiState = uiState,
-                onOpenModelSetup = viewModel::openModelSetup,
-                onCopyModelPath = viewModel::copyModelPathToClipboard,
-                onRequestMicPermission = {
-                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                },
-                onOpenKeyboardSettings = {
-                    SystemStatusChecker.openInputMethodSettings(context)
-                },
-                onSwitchKeyboardPicker = {
-                    SystemStatusChecker.showInputMethodPicker(context)
-                },
-                onOpenOverlaySettings = {
-                    SystemStatusChecker.openOverlayPermissionSettings(context)
-                },
-                onToggleFloatingBubble = { enable ->
-                    if (!enable) {
-                        viewModel.toggleFloatingBubble(false)
-                    } else if (!SystemStatusChecker.hasMicPermission(context)) {
-                        pendingStartBubble = true
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        pendingStartBubble = true
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        viewModel.toggleFloatingBubble(true)
+    if (uiState.selectedTab != WorkspaceTab.HOME) {
+        BackHandler {
+            viewModel.selectTab(WorkspaceTab.HOME)
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        bottomBar = {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                WorkspaceTab.entries.forEach { tab ->
+                    val selected = uiState.selectedTab == tab
+                    val icon = when (tab) {
+                        WorkspaceTab.HOME -> if (selected) Icons.Filled.Mic else Icons.Outlined.Mic
+                        WorkspaceTab.THEMES -> if (selected) Icons.Filled.Palette else Icons.Outlined.Palette
+                        WorkspaceTab.CLIPBOARD -> if (selected) Icons.Filled.ContentPaste else Icons.Outlined.ContentPaste
+                        WorkspaceTab.SETTINGS -> if (selected) Icons.Filled.Tune else Icons.Outlined.Tune
                     }
-                },
-                onOpenAccessibilitySettings = {
-                    SystemStatusChecker.openAccessibilitySettings(context)
-                },
-                onTestPadTextChange = viewModel::updateTestPadText,
-                onClearTestPad = viewModel::clearTestPad,
-                onCopyTestPad = viewModel::copyTestPadToClipboard,
-                onMicModePressed = { mode ->
-                    if (!SystemStatusChecker.hasMicPermission(context)) {
-                        pendingVoiceMode = mode
-                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    } else {
-                        viewModel.onMicButtonPressed(mode)
-                    }
-                },
-                onCancelListening = viewModel::cancelListening,
-                onToggleAutoPunctuation = viewModel::setAutoPunctuation,
-                onToggleAutoCopy = viewModel::setAutoCopyToClipboard,
-                onDismissBanner = viewModel::dismissBanner
-            )
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { viewModel.selectTab(tab) },
+                        icon = { Icon(icon, contentDescription = tab.label) },
+                        label = { Text(tab.label) },
+                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                    )
+                }
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            when (uiState.selectedTab) {
+                WorkspaceTab.HOME -> {
+                    VoiceHomeScreen(
+                        uiState = uiState,
+                        onOpenModelSetup = viewModel::openModelSetup,
+                        onCopyModelPath = viewModel::copyModelPathToClipboard,
+                        onRequestMicPermission = {
+                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        },
+                        onOpenKeyboardSettings = {
+                            SystemStatusChecker.openInputMethodSettings(context)
+                        },
+                        onSwitchKeyboardPicker = {
+                            SystemStatusChecker.showInputMethodPicker(context)
+                        },
+                        onOpenOverlaySettings = {
+                            SystemStatusChecker.openOverlayPermissionSettings(context)
+                        },
+                        onToggleFloatingBubble = { enable ->
+                            if (!enable) {
+                                viewModel.toggleFloatingBubble(false)
+                            } else if (!SystemStatusChecker.hasMicPermission(context)) {
+                                pendingStartBubble = true
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pendingStartBubble = true
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                viewModel.toggleFloatingBubble(true)
+                            }
+                        },
+                        onOpenAccessibilitySettings = {
+                            SystemStatusChecker.openAccessibilitySettings(context)
+                        },
+                        onTestPadTextChange = viewModel::updateTestPadText,
+                        onClearTestPad = viewModel::clearTestPad,
+                        onCopyTestPad = viewModel::copyTestPadToClipboard,
+                        onMicModePressed = { mode ->
+                            if (!SystemStatusChecker.hasMicPermission(context)) {
+                                pendingVoiceMode = mode
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                viewModel.onMicButtonPressed(mode)
+                            }
+                        },
+                        onCancelListening = viewModel::cancelListening,
+                        onToggleAutoPunctuation = viewModel::setAutoPunctuation,
+                        onToggleAutoCopy = viewModel::setAutoCopyToClipboard,
+                        onDismissBanner = viewModel::dismissBanner
+                    )
+                }
+
+                WorkspaceTab.THEMES -> {
+                    ThemeGalleryScreen(
+                        keyboardSettings = uiState.keyboardSettings,
+                        onSelectTheme = viewModel::selectTheme,
+                        onToggleKeyBorders = viewModel::setShowKeyBorders,
+                        onSelectCornerStyle = viewModel::setKeyCornerStyle,
+                        onToggleKeyShadow = viewModel::setShowKeyShadow,
+                        onPickBackgroundPhoto = {
+                            backgroundPhotoPicker.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onClearBackgroundPhoto = viewModel::clearCustomBackgroundPhoto,
+                        onBlurChange = viewModel::setBackgroundBlur,
+                        onDimChange = viewModel::setBackgroundDimOpacity
+                    )
+                }
+
+                WorkspaceTab.CLIPBOARD -> {
+                    ClipboardManagerScreen(
+                        items = uiState.clipboardItems,
+                        onAddManualClip = viewModel::addManualClip,
+                        onTogglePin = viewModel::togglePinClip,
+                        onCopyClip = viewModel::copyClipToSystem,
+                        onDeleteClip = viewModel::deleteClip,
+                        onClearUnpinned = viewModel::clearUnpinnedClips
+                    )
+                }
+
+                WorkspaceTab.SETTINGS -> {
+                    KeyboardSettingsScreen(
+                        keyboardSettings = uiState.keyboardSettings,
+                        voiceSettings = uiState.settings,
+                        onShowNumberRowChange = viewModel::setShowNumberRow,
+                        onSoundEnabledChange = viewModel::setKeypressSoundEnabled,
+                        onSoundVolumeChange = viewModel::setKeypressSoundVolume,
+                        onHapticEnabledChange = viewModel::setHapticEnabled,
+                        onHapticIntensityChange = viewModel::setHapticIntensity,
+                        onKeyPopupChange = viewModel::setKeyPopupEnabled,
+                        onAutoCapChange = viewModel::setAutoCapitalization,
+                        onDoubleSpaceChange = viewModel::setDoubleSpacePeriod,
+                        onLongPressDelayChange = viewModel::setLongPressDelayMs,
+                        onSwipeDeleteChange = viewModel::setSwipeDeleteEnabled,
+                        onSpacebarCursorChange = viewModel::setSpacebarCursorControl,
+                        onHeightPresetChange = viewModel::setKeyboardHeightPreset,
+                        onOneHandedModeChange = viewModel::setOneHandedMode,
+                        onToggleLanguage = viewModel::toggleLanguageEnabled,
+                        onSetActiveLanguage = viewModel::setActiveLanguage,
+                        onToggleAutoPunctuation = viewModel::setAutoPunctuation,
+                        onToggleAutoCopy = viewModel::setAutoCopyToClipboard,
+                        onOpenModelSetup = viewModel::openModelSetup
+                    )
+                }
+            }
         }
     }
 }

@@ -1,0 +1,149 @@
+package com.offlinevoice.android.data
+
+import android.content.ClipboardManager
+import android.content.Context
+import android.util.Log
+import com.offlinevoice.core.keyboard.ClipboardItem
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * Local persistent clipboard history store holding up to 50 items with Pin/Lock support.
+ * Actively monitors [ClipboardManager] and updates both the Main App and VoiceKeyboardIME.
+ */
+class ClipboardHistoryStore(context: Context) {
+
+    companion object {
+        private const val TAG = "ClipboardHistoryStore"
+        private const val PREFS_NAME = "borno_voice_clipboard_history"
+        private const val KEY_ITEMS = "clipboard_items_json"
+        const val MAX_ITEMS = 50
+    }
+
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val clipboardManager =
+        appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+
+    private val _items = MutableStateFlow(loadFromDisk())
+    val items: StateFlow<List<ClipboardItem>> = _items.asStateFlow()
+
+    private val listener = ClipboardManager.OnPrimaryClipChangedListener {
+        syncSystemClipboard()
+    }
+
+    init {
+        try {
+            clipboardManager?.addPrimaryClipChangedListener(listener)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to attach clipboard listener: ${e.message}")
+        }
+    }
+
+    fun syncSystemClipboard() {
+        try {
+            val clip = clipboardManager?.primaryClip ?: return
+            if (clip.itemCount <= 0) return
+            val text = clip.getItemAt(0)?.coerceToText(appContext)?.toString()?.trim()
+            if (!text.isNullOrEmpty()) {
+                addClip(text)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Clipboard sync skipped: ${e.message}")
+        }
+    }
+
+    fun addClip(rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+
+        synchronized(this) {
+            val current = _items.value.toMutableList()
+            val existingIdx = current.indexOfFirst { it.text == text }
+            val wasPinned = if (existingIdx >= 0) current.removeAt(existingIdx).isPinned else false
+
+            val newItem = ClipboardItem(
+                id = UUID.randomUUID().toString(),
+                text = text,
+                timestampMs = System.currentTimeMillis(),
+                isPinned = wasPinned
+            )
+            current.add(0, newItem)
+
+            // Keep pinned items first, preserve up to MAX_ITEMS total
+            val sorted = sortAndTrim(current)
+            persist(sorted)
+        }
+    }
+
+    fun togglePin(id: String) {
+        synchronized(this) {
+            val updated = _items.value.map { item ->
+                if (item.id == id) item.copy(isPinned = !item.isPinned) else item
+            }
+            persist(sortAndTrim(updated))
+        }
+    }
+
+    fun deleteClip(id: String) {
+        synchronized(this) {
+            val updated = _items.value.filterNot { it.id == id }
+            persist(updated)
+        }
+    }
+
+    fun clearUnpinned() {
+        synchronized(this) {
+            val remaining = _items.value.filter { it.isPinned }
+            persist(remaining)
+        }
+    }
+
+    private fun sortAndTrim(list: List<ClipboardItem>): List<ClipboardItem> {
+        val pinned = list.filter { it.isPinned }.sortedByDescending { it.timestampMs }
+        val unpinned = list.filterNot { it.isPinned }.sortedByDescending { it.timestampMs }
+        val allowedUnpinned = (MAX_ITEMS - pinned.size).coerceAtLeast(0)
+        return pinned + unpinned.take(allowedUnpinned)
+    }
+
+    private fun persist(list: List<ClipboardItem>) {
+        _items.value = list
+        val arr = JSONArray()
+        for (item in list) {
+            val obj = JSONObject()
+            obj.put("id", item.id)
+            obj.put("text", item.text)
+            obj.put("ts", item.timestampMs)
+            obj.put("pinned", item.isPinned)
+            arr.put(obj)
+        }
+        prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
+    }
+
+    private fun loadFromDisk(): List<ClipboardItem> {
+        val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<ClipboardItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                list.add(
+                    ClipboardItem(
+                        id = obj.optString("id", UUID.randomUUID().toString()),
+                        text = obj.optString("text", ""),
+                        timestampMs = obj.optLong("ts", 0L),
+                        isPinned = obj.optBoolean("pinned", false)
+                    )
+                )
+            }
+            sortAndTrim(list.filter { it.text.isNotEmpty() })
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed parsing clipboard history: ${e.message}")
+            emptyList()
+        }
+    }
+}

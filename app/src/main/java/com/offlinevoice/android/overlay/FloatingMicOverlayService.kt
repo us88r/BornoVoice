@@ -384,6 +384,18 @@ class FloatingMicOverlayService : Service() {
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
                         pressDownTime = System.currentTimeMillis()
+                        if (!BornoVoiceApplication.container(this@FloatingMicOverlayService)
+                                .audioRecorder.hasRecordPermission()
+                        ) {
+                            statusLine.text = "Grant Mic permission in app"
+                            statusLine.setTextColor(0xFFFBBF24.toInt())
+                            Toast.makeText(
+                                this@FloatingMicOverlayService,
+                                "Please grant Microphone permission in BornoVoice first.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@setOnTouchListener true
+                        }
                         val state = sessionController.state.value
                         if (state is VoiceSessionState.Idle || state is VoiceSessionState.Error) {
                             sessionController.clearError()

@@ -97,25 +97,18 @@ fun VoiceHomeScreen(
     val warningColor = if (isDark) AmberWarningDark else AmberWarningLight
     val warningBg = if (isDark) AmberWarningBgDark else AmberWarningBgLight
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets.safeDrawing
-    ) { innerPadding ->
-        Box(
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+                .widthIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .widthIn(max = 680.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
                 // 1. Minimal Top Brand & Offline Model Status Bar
                 OfflineModelStatusBar(
                     isReady = uiState.modelStatus.isReady,
@@ -196,7 +189,6 @@ fun VoiceHomeScreen(
                 )
 
                 Spacer(Modifier.height(8.dp))
-            }
         }
     }
 }
