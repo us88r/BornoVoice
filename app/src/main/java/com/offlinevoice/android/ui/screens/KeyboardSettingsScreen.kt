@@ -25,9 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -65,7 +69,14 @@ import com.offlinevoice.core.keyboard.OneHandedMode
 fun KeyboardSettingsMenuScreen(
     keyboardSettings: KeyboardSettings,
     clipboardCount: Int,
-    onOpenSection: (SettingsSection) -> Unit
+    customDictionaryCount: Int,
+    isBackupBusy: Boolean,
+    lastBackupMessage: String?,
+    lastBackupFilePath: String?,
+    lastBackupSucceeded: Boolean,
+    onOpenSection: (SettingsSection) -> Unit,
+    onExportBackupJson: () -> Unit,
+    onImportBackupJson: () -> Unit
 ) {
     val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
 
@@ -141,6 +152,111 @@ fun KeyboardSettingsMenuScreen(
                         tag = "kb_menu_clipboard",
                         onClick = { onOpenSection(SettingsSection.CLIPBOARD) }
                     )
+                }
+            }
+
+            // Backup & Restore (.json) Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Backup & Restore (.json)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Save or restore all keyboard preferences, $customDictionaryCount learned word(s), and $clipboardCount clipboard item(s) locally as a .json file.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onExportBackupJson,
+                            enabled = !isBackupBusy,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("btn_export_backup_json")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Export Backup (.json)")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onImportBackupJson,
+                        enabled = !isBackupBusy,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("btn_import_backup_json")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.UploadFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Import / Restore (.json)")
+                    }
+
+                    if (!lastBackupMessage.isNullOrBlank()) {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("backup_result_card"),
+                            shape = MaterialTheme.shapes.medium,
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (lastBackupSucceeded) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer
+                                }
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = lastBackupMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (lastBackupSucceeded) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    }
+                                )
+                                if (!lastBackupFilePath.isNullOrBlank()) {
+                                    Text(
+                                        text = "Path: $lastBackupFilePath",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (lastBackupSucceeded) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onErrorContainer
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -305,6 +421,7 @@ fun KeyboardLanguagesScreen(
 @Composable
 fun KeyboardPreferencesScreen(
     keyboardSettings: KeyboardSettings,
+    onShowSuggestionStripChange: (Boolean) -> Unit,
     onShowNumberRowChange: (Boolean) -> Unit,
     onShowCommaKeyChange: (Boolean) -> Unit,
     onShowPeriodKeyChange: (Boolean) -> Unit,
@@ -322,6 +439,7 @@ fun KeyboardPreferencesScreen(
     onSwipeDeleteChange: (Boolean) -> Unit,
     onHeightPresetChange: (KeyboardHeightPreset) -> Unit,
     onOneHandedModeChange: (OneHandedMode) -> Unit,
+    onResetPositionAndSize: () -> Unit,
     onShowKeyBordersChange: (Boolean) -> Unit,
     onKeyCornerRadiusChange: (Float) -> Unit,
     onShowKeyShadowChange: (Boolean) -> Unit,
@@ -349,6 +467,15 @@ fun KeyboardPreferencesScreen(
 
             // Typing & Key Display
             SettingsSectionCard(title = "Typing & Key Display") {
+                ToggleRow(
+                    title = "Suggestion strip",
+                    subtitle = "Show suggestions and access features",
+                    checked = keyboardSettings.showSuggestionStrip,
+                    onCheckedChange = onShowSuggestionStripChange,
+                    tag = "setting_suggestion_strip"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
                 ToggleRow(
                     title = "Number Row",
                     subtitle = "Always show 1–0 (or localized digits) above the top letter row",
@@ -516,11 +643,27 @@ fun KeyboardPreferencesScreen(
                 ) {
                     OneHandedMode.entries.forEach { mode ->
                         FilterChip(
-                            selected = keyboardSettings.oneHandedMode == mode,
+                            selected = !keyboardSettings.isFloatingMode && keyboardSettings.oneHandedMode == mode,
                             onClick = { onOneHandedModeChange(mode) },
                             label = { Text(mode.label) }
                         )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = onResetPositionAndSize,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("setting_reset_size_position")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.RestartAlt,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reset Keyboard Height & Position")
                 }
             }
 

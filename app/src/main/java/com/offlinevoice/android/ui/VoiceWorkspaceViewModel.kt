@@ -47,12 +47,17 @@ data class VoiceWorkspaceUiState(
     val settings: VoiceSettings = VoiceSettings(),
     val keyboardSettings: KeyboardSettings = KeyboardSettings(),
     val clipboardItems: List<ClipboardItem> = emptyList(),
+    val customDictionaryCount: Int = 0,
     val systemStatus: SystemIntegrationStatus,
     val sessionState: VoiceSessionState = VoiceSessionState.Idle,
     val testPadText: String = "",
     val lastInferenceInfo: String? = null,
     val isImportingModels: Boolean = false,
     val importProgressMessage: String? = null,
+    val isBackupBusy: Boolean = false,
+    val lastBackupMessage: String? = null,
+    val lastBackupFilePath: String? = null,
+    val lastBackupSucceeded: Boolean = true,
     val feedbackBanner: String? = null
 )
 
@@ -76,6 +81,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             modelStatus = initialModelStatus,
             keyboardSettings = container.keyboardPreferences.settings.value,
             clipboardItems = container.clipboardHistory.items.value,
+            customDictionaryCount = container.userDictionary.words.value.size,
             systemStatus = SystemStatusChecker.check(appContext)
         )
     )
@@ -102,6 +108,11 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                         systemStatus = SystemStatusChecker.check(appContext)
                     )
                 }
+            }
+        }
+        viewModelScope.launch {
+            container.userDictionary.words.collect { dict ->
+                _uiState.update { it.copy(customDictionaryCount = dict.size) }
             }
         }
     }
@@ -458,6 +469,10 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         container.keyboardPreferences.updateSettings { it.copy(longPressForSymbols = enabled) }
     }
 
+    fun setShowSuggestionStrip(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(showSuggestionStrip = enabled) }
+    }
+
     fun setKeypressSoundEnabled(enabled: Boolean) {
         container.keyboardPreferences.updateSettings { it.copy(keypressSoundEnabled = enabled) }
     }
@@ -499,11 +514,58 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setKeyboardHeightPreset(preset: KeyboardHeightPreset) {
-        container.keyboardPreferences.updateSettings { it.copy(heightPreset = preset) }
+        container.keyboardPreferences.updateSettings { it.copy(heightPreset = preset, customRowHeightDp = 0) }
     }
 
     fun setOneHandedMode(mode: OneHandedMode) {
-        container.keyboardPreferences.updateSettings { it.copy(oneHandedMode = mode) }
+        container.keyboardPreferences.updateSettings {
+            it.copy(
+                oneHandedMode = mode,
+                isFloatingMode = false,
+                floatingOffsetXDp = 0,
+                floatingBottomLiftDp = 0
+            )
+        }
+    }
+
+    fun resetKeyboardPositionAndSize() {
+        container.keyboardPreferences.resetPositionAndSize()
+    }
+
+    // -------------------------------------------------------------------------
+    // JSON Backup & Restore (SAF)
+    // -------------------------------------------------------------------------
+
+    fun exportBackupToUri(uri: Uri) {
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true, lastBackupMessage = null) }
+            val result = container.backupManager.exportToUri(uri)
+            _uiState.update {
+                it.copy(
+                    isBackupBusy = false,
+                    lastBackupSucceeded = result.success,
+                    lastBackupMessage = result.message,
+                    lastBackupFilePath = result.filePathDisplay
+                )
+            }
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri) {
+        if (_uiState.value.isBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBackupBusy = true, lastBackupMessage = null) }
+            val result = container.backupManager.importFromUri(uri)
+            _uiState.update {
+                it.copy(
+                    isBackupBusy = false,
+                    lastBackupSucceeded = result.success,
+                    lastBackupMessage = result.message,
+                    lastBackupFilePath = result.filePathDisplay
+                )
+            }
+        }
     }
 
     fun toggleLanguageEnabled(language: KeyboardLanguageId, enabled: Boolean) {

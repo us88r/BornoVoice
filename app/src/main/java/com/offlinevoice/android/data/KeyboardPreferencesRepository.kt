@@ -36,6 +36,7 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_SHOW_COMMA_KEY = "show_comma_key"
         private const val K_SHOW_PERIOD_KEY = "show_period_key"
         private const val K_LONG_PRESS_SYMBOLS = "long_press_for_symbols"
+        private const val K_SHOW_SUGGESTION_STRIP = "show_suggestion_strip"
         private const val K_SOUND_ENABLED = "keypress_sound_enabled"
         private const val K_SOUND_VOLUME = "keypress_sound_volume"
         private const val K_HAPTIC_ENABLED = "haptic_enabled"
@@ -48,7 +49,12 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_SWIPE_DELETE = "swipe_delete_enabled"
         private const val K_SPACE_CURSOR = "spacebar_cursor_control"
         private const val K_HEIGHT_PRESET = "height_preset"
+        private const val K_CUSTOM_ROW_HEIGHT = "custom_row_height_dp"
         private const val K_ONE_HANDED = "one_handed_mode"
+        private const val K_IS_FLOATING = "is_floating_mode"
+        private const val K_FLOATING_WIDTH = "floating_width_fraction"
+        private const val K_FLOATING_OFFSET_X = "floating_offset_x_dp"
+        private const val K_FLOATING_BOTTOM_LIFT = "floating_bottom_lift_dp"
         private const val K_ENABLED_LANGS = "enabled_languages"
         private const val K_ACTIVE_LANG = "active_language"
         private const val K_THEME_ID = "selected_theme_id"
@@ -95,6 +101,45 @@ class KeyboardPreferencesRepository(context: Context) {
 
     fun setAllCapsLock(enabled: Boolean) {
         updateSettings { it.copy(allCapsLock = enabled) }
+    }
+
+    fun resetPositionAndSize() {
+        updateSettings {
+            it.copy(
+                heightPreset = KeyboardHeightPreset.NORMAL,
+                customRowHeightDp = 0,
+                oneHandedMode = OneHandedMode.OFF,
+                isFloatingMode = false,
+                floatingWidthFraction = 0.86f,
+                floatingOffsetXDp = 0,
+                floatingBottomLiftDp = 0
+            )
+        }
+    }
+
+    fun replaceAllFromBackup(
+        restoredSettings: KeyboardSettings,
+        restoredRecentEmojis: List<String>,
+        restoredSkinTone: EmojiSkinTone
+    ) {
+        synchronized(this) {
+            val preservedBg = _settings.value.keyDesign.customBackgroundPath
+            val merged = restoredSettings.copy(
+                keyDesign = restoredSettings.keyDesign.copy(
+                    customBackgroundPath = restoredSettings.keyDesign.customBackgroundPath ?: preservedBg
+                )
+            )
+            writeSettings(merged)
+            _settings.value = merged
+
+            val trimmedEmojis = restoredRecentEmojis.distinct().take(MAX_RECENT_EMOJIS)
+            _recentEmojis.value = trimmedEmojis
+            _skinTone.value = restoredSkinTone
+            prefs.edit()
+                .putString(K_RECENT_EMOJIS, trimmedEmojis.joinToString("\u001F"))
+                .putString(K_SKIN_TONE, restoredSkinTone.name)
+                .apply()
+        }
     }
 
     fun setActiveLanguage(language: KeyboardLanguageId) {
@@ -233,11 +278,15 @@ class KeyboardPreferencesRepository(context: Context) {
         val cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null))
         val cornerRadiusDp = prefs.getFloat(K_CORNER_RADIUS_DP, cornerStyle.radiusDp).coerceIn(0f, 20f)
 
+        val rawCustomHeight = prefs.getInt(K_CUSTOM_ROW_HEIGHT, 0)
+        val safeCustomHeight = if (rawCustomHeight in 36..68) rawCustomHeight else 0
+
         return KeyboardSettings(
             showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
             showCommaKey = prefs.getBoolean(K_SHOW_COMMA_KEY, true),
             showPeriodKey = prefs.getBoolean(K_SHOW_PERIOD_KEY, true),
             longPressForSymbols = prefs.getBoolean(K_LONG_PRESS_SYMBOLS, true),
+            showSuggestionStrip = prefs.getBoolean(K_SHOW_SUGGESTION_STRIP, true),
             keypressSoundEnabled = prefs.getBoolean(K_SOUND_ENABLED, false),
             keypressSoundVolume = prefs.getFloat(K_SOUND_VOLUME, 0.5f).coerceIn(0f, 1f),
             hapticEnabled = prefs.getBoolean(K_HAPTIC_ENABLED, true),
@@ -250,7 +299,12 @@ class KeyboardPreferencesRepository(context: Context) {
             swipeDeleteEnabled = prefs.getBoolean(K_SWIPE_DELETE, true),
             spacebarCursorControl = prefs.getBoolean(K_SPACE_CURSOR, true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(prefs.getString(K_HEIGHT_PRESET, null)),
+            customRowHeightDp = safeCustomHeight,
             oneHandedMode = OneHandedMode.fromNameOrDefault(prefs.getString(K_ONE_HANDED, null)),
+            isFloatingMode = prefs.getBoolean(K_IS_FLOATING, false),
+            floatingWidthFraction = prefs.getFloat(K_FLOATING_WIDTH, 0.86f).coerceIn(0.72f, 1.0f),
+            floatingOffsetXDp = prefs.getInt(K_FLOATING_OFFSET_X, 0).coerceIn(-200, 200),
+            floatingBottomLiftDp = prefs.getInt(K_FLOATING_BOTTOM_LIFT, 0).coerceIn(0, 240),
             enabledLanguages = enabledLangs,
             activeLanguage = activeLang,
             selectedThemeId = prefs.getString(K_THEME_ID, "solid_amoled_black") ?: "solid_amoled_black",
@@ -272,6 +326,7 @@ class KeyboardPreferencesRepository(context: Context) {
             .putBoolean(K_SHOW_COMMA_KEY, s.showCommaKey)
             .putBoolean(K_SHOW_PERIOD_KEY, s.showPeriodKey)
             .putBoolean(K_LONG_PRESS_SYMBOLS, s.longPressForSymbols)
+            .putBoolean(K_SHOW_SUGGESTION_STRIP, s.showSuggestionStrip)
             .putBoolean(K_SOUND_ENABLED, s.keypressSoundEnabled)
             .putFloat(K_SOUND_VOLUME, s.keypressSoundVolume)
             .putBoolean(K_HAPTIC_ENABLED, s.hapticEnabled)
@@ -284,7 +339,12 @@ class KeyboardPreferencesRepository(context: Context) {
             .putBoolean(K_SWIPE_DELETE, s.swipeDeleteEnabled)
             .putBoolean(K_SPACE_CURSOR, s.spacebarCursorControl)
             .putString(K_HEIGHT_PRESET, s.heightPreset.name)
+            .putInt(K_CUSTOM_ROW_HEIGHT, s.customRowHeightDp)
             .putString(K_ONE_HANDED, s.oneHandedMode.name)
+            .putBoolean(K_IS_FLOATING, s.isFloatingMode)
+            .putFloat(K_FLOATING_WIDTH, s.floatingWidthFraction)
+            .putInt(K_FLOATING_OFFSET_X, s.floatingOffsetXDp)
+            .putInt(K_FLOATING_BOTTOM_LIFT, s.floatingBottomLiftDp)
             .putString(K_ENABLED_LANGS, s.enabledLanguages.joinToString(",") { it.name })
             .putString(K_ACTIVE_LANG, s.activeLanguage.name)
             .putString(K_THEME_ID, s.selectedThemeId)

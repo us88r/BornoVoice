@@ -12,14 +12,17 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import com.example.R
 import com.offlinevoice.core.keyboard.ClipboardItem
 import com.offlinevoice.core.keyboard.EmojiCatalog
 import com.offlinevoice.core.keyboard.EmojiCategory
 import com.offlinevoice.core.keyboard.EmojiSkinTone
+import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
+import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.ThemeCategory
 
 /**
@@ -496,12 +499,13 @@ object KeyboardOverlayPanels {
         theme: KeyboardThemeSpec,
         isCapsLockOn: Boolean,
         isNumberRowOn: Boolean,
-        oneHandedLabel: String,
+        isResizeOrFloatingActive: Boolean,
+        resizeModeBadge: String,
         activeLanguageBadge: String,
         onOpenThemes: () -> Unit,
         onOpenSettings: () -> Unit,
         onToggleCapsLock: () -> Unit,
-        onCycleOneHanded: () -> Unit,
+        onOpenResizeMove: () -> Unit,
         onToggleNumberRow: () -> Unit,
         onOpenEmoji: () -> Unit,
         onCycleLanguage: () -> Unit,
@@ -548,10 +552,10 @@ object KeyboardOverlayPanels {
         )
 
         val tiles = listOf(
+            ToolTile("⇲", resizeModeBadge, isResizeOrFloatingActive, onOpenResizeMove),
             ToolTile("🎨", "Themes", false, onOpenThemes),
             ToolTile("⚙️", "Settings", false, onOpenSettings),
             ToolTile("⇪", if (isCapsLockOn) "CAPS On" else "CAPS Off", isCapsLockOn, onToggleCapsLock),
-            ToolTile("✋", oneHandedLabel, oneHandedLabel != "One-Hand", onCycleOneHanded),
             ToolTile("123", if (isNumberRowOn) "Num On" else "Num Off", isNumberRowOn, onToggleNumberRow),
             ToolTile("😊", "Emoji", false, onOpenEmoji),
             ToolTile("🌐", activeLanguageBadge, false, onCycleLanguage),
@@ -629,6 +633,213 @@ object KeyboardOverlayPanels {
         }
 
         root.addView(gridCol)
+        return root
+    }
+
+    /**
+     * Live interactive Resize, Alignment & Floating Position control bar displayed directly
+     * above the keyboard keys so users can watch the keyboard resize and reposition in real time.
+     */
+    fun buildResizeMoveBar(
+        context: Context,
+        theme: KeyboardThemeSpec,
+        settings: KeyboardSettings,
+        onHeightChange: (Int) -> Unit,
+        onSelectFullWidth: () -> Unit,
+        onSelectLeftAligned: () -> Unit,
+        onSelectRightAligned: () -> Unit,
+        onSelectFloating: () -> Unit,
+        onWidthChange: (Float) -> Unit,
+        onNudgeFloating: (dxDp: Int, dLiftDp: Int) -> Unit,
+        onResetDefault: () -> Unit,
+        onDone: () -> Unit
+    ): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(theme.toolbarBg.toInt())
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // Row 1: Header + Reset Default + Done
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 6) }
+        }
+        val title = TextView(context).apply {
+            text = "Resize & Position"
+            setTextColor(theme.keyText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val resetChip = createChip(
+            context = context,
+            label = "↺ Reset",
+            bgColor = theme.functionalKeyBg.toInt(),
+            textColor = theme.keyText.toInt(),
+            onClick = onResetDefault
+        )
+        val doneChip = createChip(
+            context = context,
+            label = "✓ Done",
+            bgColor = theme.accent.toInt(),
+            textColor = contrastText(theme.accent.toInt()),
+            onClick = onDone
+        )
+        header.addView(title)
+        header.addView(resetChip)
+        header.addView(doneChip)
+        root.addView(header)
+
+        // Row 2: Mode selector chips (Full Width / Left / Right / Floating)
+        val modeRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 8) }
+        }
+
+        fun addModeTab(label: String, selected: Boolean, onClick: () -> Unit) {
+            val bg = if (selected) theme.accent.toInt() else theme.keyBg.toInt()
+            val fg = if (selected) contrastText(bg) else theme.keyText.toInt()
+            val tab = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(fg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(context, 6), dp(context, 6), dp(context, 6), dp(context, 6))
+                background = rounded(context, bg, 8f, if (selected) null else theme.keyBorder.toInt())
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(context, 4)
+                }
+                setOnClickListener { onClick() }
+            }
+            modeRow.addView(tab)
+        }
+
+        val isFull = !settings.isFloatingMode && settings.oneHandedMode == OneHandedMode.OFF
+        val isLeft = !settings.isFloatingMode && settings.oneHandedMode == OneHandedMode.LEFT
+        val isRight = !settings.isFloatingMode && settings.oneHandedMode == OneHandedMode.RIGHT
+        val isFloat = settings.isFloatingMode
+
+        addModeTab("Full", isFull, onSelectFullWidth)
+        addModeTab("Left", isLeft, onSelectLeftAligned)
+        addModeTab("Right", isRight, onSelectRightAligned)
+        addModeTab("Float", isFloat, onSelectFloating)
+        root.addView(modeRow)
+
+        // Row 3: Vertical Height Adjustment (- [SeekBar] +)
+        val currentH = settings.effectiveRowHeightDp.coerceIn(36, 68)
+        val heightRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 6) }
+        }
+        val heightLabel = TextView(context).apply {
+            text = "Height ${((currentH / 48f) * 100).toInt()}%"
+            setTextColor(theme.keySubText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(dp(context, 74), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        val minusHeight = createChip(context, "−", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
+            onHeightChange((currentH - 3).coerceIn(36, 68))
+        }
+        val seekBar = SeekBar(context).apply {
+            max = 68 - 36
+            progress = currentH - 36
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (fromUser) {
+                        val h = 36 + progress
+                        heightLabel.text = "Height ${((h / 48f) * 100).toInt()}%"
+                        onHeightChange(h)
+                    }
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+                override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+            })
+        }
+        val plusHeight = createChip(context, "+", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
+            onHeightChange((currentH + 3).coerceIn(36, 68))
+        }
+        heightRow.addView(heightLabel)
+        heightRow.addView(minusHeight)
+        heightRow.addView(seekBar)
+        heightRow.addView(plusHeight)
+        root.addView(heightRow)
+
+        // Row 4: Width & Floating Directional Nudge Controls (when Floating or One-Handed)
+        if (isFloat || isLeft || isRight) {
+            val moveRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+            val widthPct = (settings.floatingWidthFraction * 100).toInt()
+            val widthLabel = TextView(context).apply {
+                text = "W $widthPct%"
+                setTextColor(theme.keySubText.toInt())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                typeface = Typeface.DEFAULT_BOLD
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(context, 6) }
+            }
+            moveRow.addView(widthLabel)
+            moveRow.addView(createChip(context, "−", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
+                onWidthChange((settings.floatingWidthFraction - 0.04f).coerceIn(0.72f, 1.0f))
+            })
+            moveRow.addView(createChip(context, "+", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
+                onWidthChange((settings.floatingWidthFraction + 0.04f).coerceIn(0.72f, 1.0f))
+            })
+            moveRow.addView(View(context).apply {
+                layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+            })
+
+            if (isFloat) {
+                moveRow.addView(createChip(context, "←", theme.keyBg.toInt(), theme.keyText.toInt()) {
+                    onNudgeFloating(-18, 0)
+                })
+                moveRow.addView(createChip(context, "↑", theme.keyBg.toInt(), theme.keyText.toInt()) {
+                    onNudgeFloating(0, 22)
+                })
+                moveRow.addView(createChip(context, "↓", theme.keyBg.toInt(), theme.keyText.toInt()) {
+                    onNudgeFloating(0, -22)
+                })
+                moveRow.addView(createChip(context, "→", theme.keyBg.toInt(), theme.keyText.toInt()) {
+                    onNudgeFloating(18, 0)
+                })
+            } else {
+                val swapLabel = if (isLeft) "Shift Right →" else "← Shift Left"
+                moveRow.addView(createChip(context, swapLabel, theme.keyBg.toInt(), theme.keyText.toInt()) {
+                    if (isLeft) onSelectRightAligned() else onSelectLeftAligned()
+                })
+            }
+            root.addView(moveRow)
+        }
+
         return root
     }
 

@@ -1,12 +1,19 @@
 package com.offlinevoice.core
 
+import com.offlinevoice.core.keyboard.BornoVoiceBackupPayload
+import com.offlinevoice.core.keyboard.ClipboardItem
 import com.offlinevoice.core.keyboard.EmojiCatalog
+import com.offlinevoice.core.keyboard.EmojiSkinTone
 import com.offlinevoice.core.keyboard.KeyAction
+import com.offlinevoice.core.keyboard.KeyboardBackupCodec
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardLayer
 import com.offlinevoice.core.keyboard.KeyboardLayoutProvider
+import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
+import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -209,5 +216,90 @@ class CoreVoicePipelineTest {
         assertTrue(EmojiCatalog.search("taka").any { it.glyph == "৳" })
         assertTrue(EmojiCatalog.search("bangladesh").any { it.glyph == "🇧🇩" })
         assertTrue(EmojiCatalog.search("kaomoji").isNotEmpty())
+    }
+
+    @Test
+    fun textPredictionEngineSupportsEnglishAndBanglaPredictionsAndCorrections() {
+        // English typo auto-correction
+        val enCorrection = TextPredictionEngine.predict(
+            currentWord = "becuase",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY
+        )
+        assertTrue(enCorrection.isNotEmpty())
+        assertEquals("because", enCorrection.first().text)
+        assertTrue(enCorrection.first().isAutoCorrection)
+
+        // English next-word prediction
+        val enNext = TextPredictionEngine.predict(
+            currentWord = "",
+            previousWord = "good",
+            language = KeyboardLanguageId.EN_QWERTY
+        )
+        assertTrue(enNext.any { it.text == "morning" })
+
+        // Bengali next-word prediction
+        val bnNext = TextPredictionEngine.predict(
+            currentWord = "",
+            previousWord = "কেমন",
+            language = KeyboardLanguageId.BN_PROBHAT
+        )
+        assertTrue(bnNext.any { it.text == "আছেন" })
+
+        // Custom user dictionary ranks learned words first
+        val customMatches = TextPredictionEngine.predict(
+            currentWord = "borno",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = mapOf("bornovoice" to 12)
+        )
+        assertEquals("bornovoice", customMatches.first().text)
+    }
+
+    @Test
+    fun backupCodecRoundTripsSettingsDictionaryAndClipboardJson() {
+        val original = BornoVoiceBackupPayload(
+            version = 1,
+            exportedAtMs = 1734100000000L,
+            settings = KeyboardSettings(
+                showNumberRow = true,
+                showCommaKey = false,
+                showPeriodKey = true,
+                longPressForSymbols = true,
+                showSuggestionStrip = false,
+                customRowHeightDp = 58,
+                oneHandedMode = OneHandedMode.OFF,
+                isFloatingMode = true,
+                floatingWidthFraction = 0.82f,
+                floatingOffsetXDp = -24,
+                floatingBottomLiftDp = 72,
+                activeLanguage = KeyboardLanguageId.BN_AVRO
+            ),
+            customDictionary = mapOf(
+                "BornoVoice" to 9,
+                "বাংলাদেশ" to 15
+            ),
+            clipboardHistory = listOf(
+                ClipboardItem(id = "c1", text = "Hello \"Dhaka\"\nLine 2", timestampMs = 1000L, isPinned = true),
+                ClipboardItem(id = "c2", text = "আমি ভালো আছি।", timestampMs = 900L, isPinned = false)
+            ),
+            recentEmojis = listOf("😊", "🇧🇩"),
+            skinTone = EmojiSkinTone.MEDIUM
+        )
+
+        val json = KeyboardBackupCodec.encode(original)
+        val restored = KeyboardBackupCodec.decode(json)
+
+        assertEquals(original.settings.showCommaKey, restored.settings.showCommaKey)
+        assertEquals(original.settings.showSuggestionStrip, restored.settings.showSuggestionStrip)
+        assertEquals(original.settings.customRowHeightDp, restored.settings.customRowHeightDp)
+        assertEquals(original.settings.isFloatingMode, restored.settings.isFloatingMode)
+        assertEquals(original.settings.floatingOffsetXDp, restored.settings.floatingOffsetXDp)
+        assertEquals(original.settings.floatingBottomLiftDp, restored.settings.floatingBottomLiftDp)
+        assertEquals(original.settings.activeLanguage, restored.settings.activeLanguage)
+        assertEquals(original.customDictionary, restored.customDictionary)
+        assertEquals(original.clipboardHistory, restored.clipboardHistory)
+        assertEquals(original.recentEmojis, restored.recentEmojis)
+        assertEquals(original.skinTone, restored.skinTone)
     }
 }

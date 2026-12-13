@@ -119,6 +119,7 @@ data class KeyboardSettings(
     val showCommaKey: Boolean = true,
     val showPeriodKey: Boolean = true,
     val longPressForSymbols: Boolean = true,
+    val showSuggestionStrip: Boolean = true,
     val keypressSoundEnabled: Boolean = false,
     val keypressSoundVolume: Float = 0.5f,
     val hapticEnabled: Boolean = true,
@@ -131,15 +132,23 @@ data class KeyboardSettings(
     val longPressDelayMs: Int = 280, // 150..500ms
     val swipeDeleteEnabled: Boolean = true,
     val spacebarCursorControl: Boolean = true,
-    // Layout & Size
+    // Layout, Resize & Floating Position
     val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.NORMAL,
+    val customRowHeightDp: Int = 0, // 0 = follow heightPreset; otherwise 36..68 dp
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
+    val isFloatingMode: Boolean = false,
+    val floatingWidthFraction: Float = 0.86f, // 0.72f..1.0f
+    val floatingOffsetXDp: Int = 0, // horizontal offset from center in dp
+    val floatingBottomLiftDp: Int = 0, // vertical lift above nav bar in dp (0..240)
     // Languages & Design
     val enabledLanguages: List<KeyboardLanguageId> = KeyboardLanguageId.defaultEnabled,
     val activeLanguage: KeyboardLanguageId = KeyboardLanguageId.EN_QWERTY,
     val selectedThemeId: String = "solid_amoled_black",
     val keyDesign: KeyDesignConfig = KeyDesignConfig()
-)
+) {
+    val effectiveRowHeightDp: Int
+        get() = if (customRowHeightDp in 36..68) customRowHeightDp else heightPreset.rowHeightDp
+}
 
 data class ClipboardItem(
     val id: String,

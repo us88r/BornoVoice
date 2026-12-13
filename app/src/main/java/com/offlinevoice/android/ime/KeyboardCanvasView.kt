@@ -154,8 +154,10 @@ class KeyboardCanvasView(
 
     fun applyState(newSettings: KeyboardSettings, newLayer: KeyboardLayer) {
         val oldRowCount = rows.size
-        val heightChanged = settings.heightPreset != newSettings.heightPreset ||
-            settings.showNumberRow != newSettings.showNumberRow
+        val heightChanged = settings.effectiveRowHeightDp != newSettings.effectiveRowHeightDp ||
+            settings.showNumberRow != newSettings.showNumberRow ||
+            settings.isFloatingMode != newSettings.isFloatingMode ||
+            settings.floatingWidthFraction != newSettings.floatingWidthFraction
         val bgChanged = settings.keyDesign.customBackgroundPath != newSettings.keyDesign.customBackgroundPath ||
             settings.keyDesign.backgroundBlurRadius != newSettings.keyDesign.backgroundBlurRadius
 
@@ -208,7 +210,7 @@ class KeyboardCanvasView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredWidth = MeasureSpec.getSize(widthMeasureSpec)
         val rowCount = rows.size.coerceAtLeast(4)
-        val rowHeightPx = dp(settings.heightPreset.rowHeightDp.toFloat()).toInt()
+        val rowHeightPx = dp(settings.effectiveRowHeightDp.toFloat()).toInt()
         val verticalPad = dp(12f).toInt()
         val desiredHeight = rowCount * rowHeightPx + verticalPad
         setMeasuredDimension(desiredWidth, desiredHeight)
@@ -230,10 +232,15 @@ class KeyboardCanvasView(
         val gapY = dp(6f)
 
         val usableTotalW = totalW - sideMargin * 2f
-        val (contentLeft, contentWidth) = when (settings.oneHandedMode) {
-            OneHandedMode.OFF -> Pair(sideMargin, usableTotalW)
-            OneHandedMode.LEFT -> Pair(sideMargin, usableTotalW * 0.84f)
-            OneHandedMode.RIGHT -> Pair(sideMargin + usableTotalW * 0.16f, usableTotalW * 0.84f)
+        val oneHandFrac = settings.floatingWidthFraction.coerceIn(0.75f, 0.92f)
+        val (contentLeft, contentWidth) = if (settings.isFloatingMode) {
+            Pair(sideMargin, usableTotalW)
+        } else {
+            when (settings.oneHandedMode) {
+                OneHandedMode.OFF -> Pair(sideMargin, usableTotalW)
+                OneHandedMode.LEFT -> Pair(sideMargin, usableTotalW * oneHandFrac)
+                OneHandedMode.RIGHT -> Pair(sideMargin + usableTotalW * (1f - oneHandFrac), usableTotalW * oneHandFrac)
+            }
         }
 
         val rowHeight = (totalH - topPad - bottomPad - gapY * (rows.size - 1)) / rows.size.toFloat()

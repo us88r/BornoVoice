@@ -103,6 +103,13 @@ class ClipboardHistoryStore(context: Context) {
         }
     }
 
+    fun replaceAll(restoredItems: List<ClipboardItem>) {
+        synchronized(this) {
+            val sanitized = restoredItems.filter { it.text.isNotBlank() }
+            persist(sortAndTrim(sanitized))
+        }
+    }
+
     private fun sortAndTrim(list: List<ClipboardItem>): List<ClipboardItem> {
         val pinned = list.filter { it.isPinned }.sortedByDescending { it.timestampMs }
         val unpinned = list.filterNot { it.isPinned }.sortedByDescending { it.timestampMs }

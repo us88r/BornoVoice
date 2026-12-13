@@ -43,6 +43,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.BornoVoiceTheme
+import com.offlinevoice.android.data.KeyboardBackupManager
 import com.offlinevoice.android.ui.SettingsSection
 import com.offlinevoice.android.ui.VoiceWorkspaceViewModel
 import com.offlinevoice.android.ui.WorkspaceTab
@@ -152,6 +153,23 @@ private fun BornoVoiceRoot(
         }
     }
 
+    // Zero-permission Storage Access Framework launchers for JSON Backup & Restore
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            viewModel.exportBackupToUri(uri)
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importBackupFromUri(uri)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -258,7 +276,18 @@ private fun BornoVoiceRoot(
                             KeyboardSettingsMenuScreen(
                                 keyboardSettings = uiState.keyboardSettings,
                                 clipboardCount = uiState.clipboardItems.size,
-                                onOpenSection = viewModel::openSettingsSection
+                                customDictionaryCount = uiState.customDictionaryCount,
+                                isBackupBusy = uiState.isBackupBusy,
+                                lastBackupMessage = uiState.lastBackupMessage,
+                                lastBackupFilePath = uiState.lastBackupFilePath,
+                                lastBackupSucceeded = uiState.lastBackupSucceeded,
+                                onOpenSection = viewModel::openSettingsSection,
+                                onExportBackupJson = {
+                                    exportBackupLauncher.launch(KeyboardBackupManager.DEFAULT_BACKUP_FILENAME)
+                                },
+                                onImportBackupJson = {
+                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                }
                             )
                         }
 
@@ -274,6 +303,7 @@ private fun BornoVoiceRoot(
                         SettingsSection.PREFERENCES -> {
                             KeyboardPreferencesScreen(
                                 keyboardSettings = uiState.keyboardSettings,
+                                onShowSuggestionStripChange = viewModel::setShowSuggestionStrip,
                                 onShowNumberRowChange = viewModel::setShowNumberRow,
                                 onShowCommaKeyChange = viewModel::setShowCommaKey,
                                 onShowPeriodKeyChange = viewModel::setShowPeriodKey,
@@ -291,6 +321,7 @@ private fun BornoVoiceRoot(
                                 onSwipeDeleteChange = viewModel::setSwipeDeleteEnabled,
                                 onHeightPresetChange = viewModel::setKeyboardHeightPreset,
                                 onOneHandedModeChange = viewModel::setOneHandedMode,
+                                onResetPositionAndSize = viewModel::resetKeyboardPositionAndSize,
                                 onShowKeyBordersChange = viewModel::setShowKeyBorders,
                                 onKeyCornerRadiusChange = viewModel::setKeyCornerRadiusDp,
                                 onShowKeyShadowChange = viewModel::setShowKeyShadow,

@@ -1,7 +1,9 @@
 package com.offlinevoice.android.ime
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
@@ -9,6 +11,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
@@ -37,6 +40,7 @@ import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -82,9 +86,21 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var selectedEmojiCategory = EmojiCategory.SMILEYS
     private var emojiSearchQuery = ""
     private var selectedThemeCategory = ThemeCategory.SOLID_MINIMAL
+    private var isResizePanelOpen = false
+    private var dragStartRawX = 0f
+    private var dragStartRawY = 0f
+    private var dragStartOffsetXDp = 0
+    private var dragStartBottomLiftDp = 0
+    private val floatingHitRect = Rect()
 
     // View references
     private lateinit var rootLayout: LinearLayout
+    private lateinit var keyboardCardContainer: LinearLayout
+    private lateinit var floatingDragHandle: LinearLayout
+    private lateinit var floatingDragPill: TextView
+    private lateinit var floatingResizeQuickBtn: TextView
+    private lateinit var floatingDockBtn: TextView
+    private lateinit var resizeControlSlot: FrameLayout
     private lateinit var topUtilityBar: LinearLayout
     private lateinit var utilityIconsScroll: HorizontalScrollView
     private lateinit var suggestionStripScroll: HorizontalScrollView
@@ -99,6 +115,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private lateinit var bodyContainer: FrameLayout
     private lateinit var keyboardCanvasView: KeyboardCanvasView
+    private lateinit var floatingLiftSpacer: View
     private lateinit var navBarSpacer: View
     private lateinit var toolsTopBtn: ImageView
     private lateinit var clipboardTopBtn: ImageView
@@ -123,14 +140,101 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         )
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     override fun onCreateInputView(): View {
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             setBackgroundColor(currentTheme.bgStart.toInt())
         }
 
+        keyboardCardContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
         // ---------------------------------------------------------------------
-        // 1. Top Utility Bar (Utility Tools + Dual Offline Voice Mics / Suggestions)
+        // 0A. Floating Drag Handle Bar (visible only in Floating Mode)
+        // ---------------------------------------------------------------------
+        floatingDragHandle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(10), dp(4), dp(8), dp(4))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(30)
+            )
+        }
+        floatingDragPill = TextView(this).apply {
+            text = "⋮⋮ Drag to move"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+            setOnTouchListener { _, event -> handleFloatingDragTouch(event) }
+        }
+        floatingResizeQuickBtn = TextView(this).apply {
+            text = "⇲"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            contentDescription = "Resize floating keyboard"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(22)
+            ).apply { marginEnd = dp(6) }
+            setOnClickListener {
+                isResizePanelOpen = !isResizePanelOpen
+                activePanel = ActivePanel.KEYBOARD
+                renderResizeControlBar()
+                renderActiveBodyPanel()
+                applyThemeStyling()
+            }
+        }
+        floatingDockBtn = TextView(this).apply {
+            text = "Dock"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            contentDescription = "Dock keyboard to bottom"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(22)
+            )
+            setOnClickListener {
+                val container = BornoVoiceApplication.container(this@VoiceKeyboardIME)
+                container.keyboardPreferences.updateSettings {
+                    it.copy(isFloatingMode = false, floatingOffsetXDp = 0, floatingBottomLiftDp = 0)
+                }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            }
+        }
+        floatingDragHandle.addView(floatingDragPill)
+        floatingDragHandle.addView(floatingResizeQuickBtn)
+        floatingDragHandle.addView(floatingDockBtn)
+        keyboardCardContainer.addView(floatingDragHandle)
+
+        // ---------------------------------------------------------------------
+        // 0B. Live Resize & Position Control Slot (shown when Resize tool active)
+        // ---------------------------------------------------------------------
+        resizeControlSlot = FrameLayout(this).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        keyboardCardContainer.addView(resizeControlSlot)
+
+        // ---------------------------------------------------------------------
+        // 1. Top Utility Bar (Utility Tools + Dual Offline Voice Mics)
         // ---------------------------------------------------------------------
         topUtilityBar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -222,10 +326,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         utilityIconsRow.addView(settingsTopBtn)
         utilityIconsScroll.addView(utilityIconsRow)
 
-        // Phonetic candidate suggestion strip (shown dynamically while typing Avro Bangla / Hindi / Japanese)
+        // Real-time Prediction & Suggestion Strip (positioned directly above the top number row)
         suggestionStripScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            isFillViewport = true
             visibility = View.GONE
+            setPadding(dp(4), dp(2), dp(4), dp(3))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(36)
@@ -234,6 +340,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         suggestionStripRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            )
         }
         suggestionStripScroll.addView(suggestionStripRow)
 
@@ -304,9 +414,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         inlineVoiceBar.addView(voiceCancelBtn)
 
         topUtilityBar.addView(utilityIconsScroll)
-        topUtilityBar.addView(suggestionStripScroll)
         topUtilityBar.addView(inlineVoiceBar)
-        rootLayout.addView(topUtilityBar)
+        keyboardCardContainer.addView(topUtilityBar)
+        keyboardCardContainer.addView(suggestionStripScroll)
 
         // ---------------------------------------------------------------------
         // 2. Body Container (Keyboard Canvas or Clipboard / Emoji / Themes Panel)
@@ -324,7 +434,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             )
         }
         bodyContainer.addView(keyboardCanvasView)
-        rootLayout.addView(bodyContainer)
+        keyboardCardContainer.addView(bodyContainer)
+        rootLayout.addView(keyboardCardContainer)
+
+        // Vertical lift spacer used only when Floating Mode is active
+        floatingLiftSpacer = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0
+            )
+        }
+        rootLayout.addView(floatingLiftSpacer)
 
         // Dedicated bottom spacer sized strictly to system navigation bar inset
         // so keyboard keys never overlap or get clipped behind gesture/3-button nav bars
@@ -373,6 +494,33 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
+    override fun onComputeInsets(outInsets: Insets) {
+        super.onComputeInsets(outInsets)
+        if (::keyboardCardContainer.isInitialized && currentSettings.isFloatingMode) {
+            keyboardCardContainer.getHitRect(floatingHitRect)
+            if (floatingHitRect.width() > 0 && floatingHitRect.height() > 0) {
+                outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+                outInsets.touchableRegion.set(floatingHitRect)
+                outInsets.contentTopInsets = rootLayout.height
+                outInsets.visibleTopInsets = rootLayout.height
+            }
+        }
+    }
+
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (::suggestionStripScroll.isInitialized) {
+            refreshSuggestionsUI()
+        }
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val container = BornoVoiceApplication.container(this)
@@ -380,7 +528,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         container.modelFileManager.refreshStatus()
 
         composingBuffer.clear()
-        refreshSuggestionsUI()
+        isResizePanelOpen = false
+        renderResizeControlBar()
         activePanel = ActivePanel.KEYBOARD
         renderActiveBodyPanel()
 
@@ -391,6 +540,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
         applyThemeStyling()
         keyboardCanvasView.applyState(currentSettings, currentLayer)
+        refreshSuggestionsUI()
         if (::rootLayout.isInitialized) {
             ViewCompat.requestApplyInsets(rootLayout)
         }
@@ -432,9 +582,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 if (::rootLayout.isInitialized) {
                     applyThemeStyling()
                     keyboardCanvasView.applyState(settings, currentLayer)
+                    if (isResizePanelOpen) {
+                        renderResizeControlBar()
+                    }
                     if (activePanel != ActivePanel.KEYBOARD) {
                         renderActiveBodyPanel()
                     }
+                    refreshSuggestionsUI()
                 }
             }
         }
@@ -467,9 +621,27 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun applyThemeStyling() {
-        rootLayout.setBackgroundColor(currentTheme.bgStart.toInt())
+        val isFloating = currentSettings.isFloatingMode
+        rootLayout.setBackgroundColor(if (isFloating) Color.TRANSPARENT else currentTheme.bgStart.toInt())
         topUtilityBar.setBackgroundColor(currentTheme.toolbarBg.toInt())
-        navBarSpacer.setBackgroundColor(currentTheme.bgEnd.toInt())
+        suggestionStripScroll.setBackgroundColor(currentTheme.toolbarBg.toInt())
+        navBarSpacer.setBackgroundColor(if (isFloating) Color.TRANSPARENT else currentTheme.bgEnd.toInt())
+
+        applyFloatingContainerLayout()
+
+        floatingDragHandle.visibility = if (isFloating) View.VISIBLE else View.GONE
+        floatingDragHandle.setBackgroundColor(currentTheme.toolbarBg.toInt())
+        floatingDragPill.setTextColor(currentTheme.keySubText.toInt())
+        floatingResizeQuickBtn.setTextColor(
+            if (isResizePanelOpen) contrastText(currentTheme.accent.toInt()) else currentTheme.keyText.toInt()
+        )
+        floatingResizeQuickBtn.background = rounded(
+            if (isResizePanelOpen) currentTheme.accent.toInt() else currentTheme.functionalKeyBg.toInt(),
+            6f
+        )
+        floatingDockBtn.setTextColor(currentTheme.keyText.toInt())
+        floatingDockBtn.background = rounded(currentTheme.functionalKeyBg.toInt(), 6f)
+
         inlineVoiceBar.background = rounded(
             currentTheme.keyBg.toInt(),
             10f,
@@ -479,7 +651,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         val iconBg = currentTheme.functionalKeyBg.toInt()
         val activeBg = currentTheme.accent.toInt()
-        val isToolsActive = activePanel == ActivePanel.TOOLS || activePanel == ActivePanel.THEMES
+        val isToolsActive = activePanel == ActivePanel.TOOLS || activePanel == ActivePanel.THEMES || isResizePanelOpen
         val isClipActive = activePanel == ActivePanel.CLIPBOARD
 
         toolsTopBtn.background = rounded(if (isToolsActive) activeBg else iconBg, 9f)
@@ -504,10 +676,172 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         // Blend system navigation bar appearance cleanly with the active keyboard theme
         window?.window?.let { imeWindow ->
             @Suppress("DEPRECATION")
-            imeWindow.navigationBarColor = currentTheme.bgEnd.toInt()
+            imeWindow.navigationBarColor = if (isFloating) Color.TRANSPARENT else currentTheme.bgEnd.toInt()
             WindowCompat.getInsetsController(imeWindow, rootLayout)
                 .isAppearanceLightNavigationBars = !currentTheme.isDark
         }
+    }
+
+    private fun applyFloatingContainerLayout() {
+        val displayW = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320))
+        val cardParams = keyboardCardContainer.layoutParams as LinearLayout.LayoutParams
+        val liftParams = floatingLiftSpacer.layoutParams as LinearLayout.LayoutParams
+
+        if (currentSettings.isFloatingMode) {
+            val targetW = (displayW * currentSettings.floatingWidthFraction.coerceIn(0.72f, 1.0f)).toInt()
+            cardParams.width = targetW
+            cardParams.gravity = Gravity.CENTER_HORIZONTAL
+            keyboardCardContainer.layoutParams = cardParams
+            keyboardCardContainer.background = rounded(
+                fill = currentTheme.bgStart.toInt(),
+                radiusDp = 16f,
+                stroke = currentTheme.accent.toInt()
+            )
+            keyboardCardContainer.elevation = dp(10).toFloat()
+
+            val maxShiftPx = ((displayW - targetW) / 2f).coerceAtLeast(0f)
+            keyboardCardContainer.translationX = dp(currentSettings.floatingOffsetXDp).toFloat()
+                .coerceIn(-maxShiftPx, maxShiftPx)
+
+            val desiredLiftPx = dp(currentSettings.floatingBottomLiftDp.coerceIn(0, 240))
+            if (liftParams.height != desiredLiftPx) {
+                liftParams.height = desiredLiftPx
+                floatingLiftSpacer.layoutParams = liftParams
+            }
+        } else {
+            cardParams.width = LinearLayout.LayoutParams.MATCH_PARENT
+            cardParams.gravity = Gravity.CENTER_HORIZONTAL
+            keyboardCardContainer.layoutParams = cardParams
+            keyboardCardContainer.background = null
+            keyboardCardContainer.elevation = 0f
+            keyboardCardContainer.translationX = 0f
+            if (liftParams.height != 0) {
+                liftParams.height = 0
+                floatingLiftSpacer.layoutParams = liftParams
+            }
+        }
+    }
+
+    private fun handleFloatingDragTouch(event: MotionEvent): Boolean {
+        if (!currentSettings.isFloatingMode) return false
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val displayW = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320))
+        val maxShiftDp = (((displayW - keyboardCardContainer.width) / 2f) / density).toInt().coerceAtLeast(0)
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                dragStartRawX = event.rawX
+                dragStartRawY = event.rawY
+                dragStartOffsetXDp = currentSettings.floatingOffsetXDp
+                dragStartBottomLiftDp = currentSettings.floatingBottomLiftDp
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dxDp = ((event.rawX - dragStartRawX) / density).toInt()
+                val dyUpDp = ((dragStartRawY - event.rawY) / density).toInt()
+                val nextX = (dragStartOffsetXDp + dxDp).coerceIn(-maxShiftDp, maxShiftDp)
+                val nextLift = (dragStartBottomLiftDp + dyUpDp).coerceIn(0, 240)
+                currentSettings = currentSettings.copy(
+                    floatingOffsetXDp = nextX,
+                    floatingBottomLiftDp = nextLift
+                )
+                applyFloatingContainerLayout()
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val finalX = currentSettings.floatingOffsetXDp
+                val finalLift = currentSettings.floatingBottomLiftDp
+                BornoVoiceApplication.container(this).keyboardPreferences.updateSettings {
+                    it.copy(floatingOffsetXDp = finalX, floatingBottomLiftDp = finalLift)
+                }
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun renderResizeControlBar() {
+        resizeControlSlot.removeAllViews()
+        if (!isResizePanelOpen) {
+            resizeControlSlot.visibility = View.GONE
+            return
+        }
+        val prefs = BornoVoiceApplication.container(this).keyboardPreferences
+        val bar = KeyboardOverlayPanels.buildResizeMoveBar(
+            context = this,
+            theme = currentTheme,
+            settings = currentSettings,
+            onHeightChange = { newRowHeightDp ->
+                prefs.updateSettings { it.copy(customRowHeightDp = newRowHeightDp.coerceIn(36, 68)) }
+            },
+            onSelectFullWidth = {
+                prefs.updateSettings {
+                    it.copy(
+                        isFloatingMode = false,
+                        oneHandedMode = OneHandedMode.OFF,
+                        floatingOffsetXDp = 0,
+                        floatingBottomLiftDp = 0
+                    )
+                }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onSelectLeftAligned = {
+                prefs.updateSettings {
+                    it.copy(
+                        isFloatingMode = false,
+                        oneHandedMode = OneHandedMode.LEFT,
+                        floatingOffsetXDp = 0,
+                        floatingBottomLiftDp = 0
+                    )
+                }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onSelectRightAligned = {
+                prefs.updateSettings {
+                    it.copy(
+                        isFloatingMode = false,
+                        oneHandedMode = OneHandedMode.RIGHT,
+                        floatingOffsetXDp = 0,
+                        floatingBottomLiftDp = 0
+                    )
+                }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onSelectFloating = {
+                prefs.updateSettings {
+                    it.copy(
+                        isFloatingMode = true,
+                        oneHandedMode = OneHandedMode.OFF,
+                        floatingBottomLiftDp = if (it.floatingBottomLiftDp == 0) 44 else it.floatingBottomLiftDp
+                    )
+                }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onWidthChange = { newFrac ->
+                prefs.updateSettings { it.copy(floatingWidthFraction = newFrac.coerceIn(0.72f, 1.0f)) }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onNudgeFloating = { dxDp, dLiftDp ->
+                prefs.updateSettings {
+                    it.copy(
+                        floatingOffsetXDp = (it.floatingOffsetXDp + dxDp).coerceIn(-160, 160),
+                        floatingBottomLiftDp = (it.floatingBottomLiftDp + dLiftDp).coerceIn(0, 240)
+                    )
+                }
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onResetDefault = {
+                prefs.resetPositionAndSize()
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            },
+            onDone = {
+                isResizePanelOpen = false
+                renderResizeControlBar()
+                applyThemeStyling()
+            }
+        )
+        resizeControlSlot.addView(bar)
+        resizeControlSlot.visibility = View.VISIBLE
     }
 
     // -------------------------------------------------------------------------
@@ -562,7 +896,6 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     } else {
                         ic.setComposingText(composingBuffer.toString(), 1)
                     }
-                    refreshSuggestionsUI()
                 } else {
                     val selected = ic.getSelectedText(0)
                     if (!selected.isNullOrEmpty()) {
@@ -572,6 +905,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     }
                 }
                 updateAutoShiftAfterEdit()
+                refreshSuggestionsUI()
             }
 
             KeyAction.Space -> {
@@ -583,24 +917,32 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     )
                     composingBuffer.clear()
                     ic.commitText("$converted ", 1)
-                    refreshSuggestionsUI()
-                } else if (currentSettings.doubleSpacePeriod && now - lastSpaceTapTime < 360L) {
-                    val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
-                    if (before.endsWith(" ") && before.length >= 2 && !before[before.length - 2].isWhitespace()) {
-                        ic.deleteSurroundingText(1, 0)
-                        ic.commitText("${currentSettings.activeLanguage.periodChar} ", 1)
+                    learnWord(converted)
+                } else {
+                    learnWordBeforeCursor()
+                    if (currentSettings.doubleSpacePeriod && now - lastSpaceTapTime < 360L) {
+                        val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+                        if (before.endsWith(" ") && before.length >= 2 && !before[before.length - 2].isWhitespace()) {
+                            ic.deleteSurroundingText(1, 0)
+                            ic.commitText("${currentSettings.activeLanguage.periodChar} ", 1)
+                        } else {
+                            ic.commitText(" ", 1)
+                        }
                     } else {
                         ic.commitText(" ", 1)
                     }
-                } else {
-                    ic.commitText(" ", 1)
                 }
                 lastSpaceTapTime = now
                 updateAutoShiftAfterEdit()
+                refreshSuggestionsUI()
             }
 
             KeyAction.Enter -> {
-                commitComposingIfNeeded()
+                if (composingBuffer.isNotEmpty()) {
+                    commitComposingIfNeeded()
+                } else {
+                    learnWordBeforeCursor()
+                }
                 val imeAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
                     ?: EditorInfo.IME_ACTION_NONE
                 val isMultiLine = (currentInputEditorInfo?.inputType
@@ -614,6 +956,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
                 }
                 updateAutoShiftAfterEdit()
+                refreshSuggestionsUI()
             }
 
             KeyAction.ToggleSymbols -> {
@@ -640,9 +983,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 commitComposingIfNeeded()
                 val next = BornoVoiceApplication.container(this)
                     .keyboardPreferences.cycleNextLanguage(forward = true)
+                currentSettings = currentSettings.copy(activeLanguage = next)
                 currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
                 applyThemeStyling()
-                keyboardCanvasView.applyState(currentSettings.copy(activeLanguage = next), currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                refreshSuggestionsUI()
             }
 
             KeyAction.Emoji -> {
@@ -713,7 +1058,6 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (isPhonetic && output.length == 1 && (output[0].isLetter() || output[0] == '^')) {
             composingBuffer.append(output)
             ic.setComposingText(composingBuffer.toString(), 1)
-            refreshSuggestionsUI()
         } else {
             if (composingBuffer.isNotEmpty()) {
                 val converted = PhoneticEngine.primaryConversion(
@@ -722,8 +1066,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 )
                 composingBuffer.clear()
                 ic.commitText(converted + output, 1)
-                refreshSuggestionsUI()
+                learnWord(converted)
             } else {
+                if (output.length == 1 && !isWordChar(output[0])) {
+                    learnWordBeforeCursor()
+                }
                 ic.commitText(output, 1)
             }
         }
@@ -733,6 +1080,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             currentLayer = KeyboardLayer.NORMAL
             keyboardCanvasView.applyState(currentSettings, currentLayer)
         }
+        refreshSuggestionsUI()
     }
 
     private fun commitComposingIfNeeded() {
@@ -744,48 +1092,134 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         )
         composingBuffer.clear()
         ic?.commitText(converted, 1)
+        learnWord(converted)
+        refreshSuggestionsUI()
+    }
+
+    private fun isWordChar(ch: Char): Boolean {
+        return ch.isLetter() || ch == '\'' || ch == '’' || ch in '\u0980'..'\u09FF'
+    }
+
+    private fun extractWordContextBeforeCursor(): Pair<String, String> {
+        if (composingBuffer.isNotEmpty()) {
+            val before = currentInputConnection?.getTextBeforeCursor(48, 0)?.toString().orEmpty()
+            val prevTokens = before.trimEnd().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val prevWord = if (prevTokens.size >= 2) prevTokens[prevTokens.size - 2] else ""
+            return composingBuffer.toString() to prevWord
+        }
+        val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        if (before.isEmpty()) return "" to ""
+
+        val endsWithWordChar = isWordChar(before.last())
+        if (endsWithWordChar) {
+            var idx = before.length - 1
+            while (idx >= 0 && isWordChar(before[idx])) idx--
+            val currentWord = before.substring(idx + 1)
+            val preceding = before.substring(0, (idx + 1).coerceAtLeast(0)).trimEnd()
+            val prevWord = preceding.split(Regex("[\\s.,!?;:\"'()\\[\\]{}।\\-]+"))
+                .lastOrNull { it.isNotBlank() }
+                .orEmpty()
+            return currentWord to prevWord
+        } else {
+            val prevWord = before.trimEnd()
+                .split(Regex("[\\s.,!?;:\"'()\\[\\]{}।\\-]+"))
+                .lastOrNull { it.isNotBlank() }
+                .orEmpty()
+            return "" to prevWord
+        }
+    }
+
+    private fun learnWord(word: String) {
+        if (word.length >= 2) {
+            BornoVoiceApplication.container(this).userDictionary.learnWord(word)
+        }
+    }
+
+    private fun learnWordBeforeCursor() {
+        val (currentWord, _) = extractWordContextBeforeCursor()
+        if (currentWord.length >= 2) {
+            learnWord(currentWord)
+        }
+    }
+
+    private fun applySuggestionCandidate(word: String) {
+        val ic = currentInputConnection ?: return
+        feedbackHelper.triggerKeyFeedback(currentSettings)
+        if (composingBuffer.isNotEmpty()) {
+            composingBuffer.clear()
+            ic.commitText("$word ", 1)
+        } else {
+            val (currentWord, _) = extractWordContextBeforeCursor()
+            if (currentWord.isNotEmpty()) {
+                ic.deleteSurroundingText(currentWord.length, 0)
+            }
+            val beforeNow = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+            val leadingSpace = if (beforeNow.isNotEmpty() && isWordChar(beforeNow.last())) " " else ""
+            ic.commitText("$leadingSpace$word ", 1)
+        }
+        learnWord(word)
+        updateAutoShiftAfterEdit()
         refreshSuggestionsUI()
     }
 
     private fun refreshSuggestionsUI() {
-        val query = composingBuffer.toString()
-        if (query.isEmpty() || !currentSettings.activeLanguage.isPhonetic) {
+        if (!::suggestionStripScroll.isInitialized) return
+        val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
+        val shouldShow = !voiceBusy &&
+            activePanel == ActivePanel.KEYBOARD &&
+            (currentSettings.showSuggestionStrip || composingBuffer.isNotEmpty())
+
+        if (!shouldShow) {
             suggestionStripScroll.visibility = View.GONE
-            if (sessionController.state.value is VoiceSessionState.Idle) {
-                utilityIconsScroll.visibility = View.VISIBLE
-            }
             return
         }
 
-        val candidates = PhoneticEngine.suggest(query, currentSettings.activeLanguage)
+        val (currentWord, previousWord) = extractWordContextBeforeCursor()
+        val customDict = BornoVoiceApplication.container(this).userDictionary.words.value
+        val candidates = TextPredictionEngine.predict(
+            currentWord = currentWord,
+            previousWord = previousWord,
+            language = currentSettings.activeLanguage,
+            customDictionary = customDict,
+            maxResults = 4
+        )
+
+        if (candidates.isEmpty()) {
+            suggestionStripScroll.visibility = View.GONE
+            return
+        }
+
         suggestionStripRow.removeAllViews()
-        candidates.forEachIndexed { index, word ->
+        candidates.forEachIndexed { index, cand ->
+            val isHighlighted = index == 0 && (cand.isAutoCorrection || composingBuffer.isNotEmpty())
+            val chipBg = if (isHighlighted) currentTheme.accent.toInt() else currentTheme.keyBg.toInt()
+            val chipFg = if (isHighlighted) contrastText(chipBg) else currentTheme.keyText.toInt()
             val chip = TextView(this).apply {
-                text = word
+                text = cand.text
                 gravity = Gravity.CENTER
-                setTextColor(
-                    if (index == 0) contrastText(currentTheme.accent.toInt()) else currentTheme.keyText.toInt()
-                )
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                typeface = if (index == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                setPadding(dp(14), dp(6), dp(14), dp(6))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(chipFg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = if (isHighlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = rounded(
-                    if (index == 0) currentTheme.accent.toInt() else currentTheme.keyBg.toInt(),
-                    10f
+                    fill = chipBg,
+                    radiusDp = 8f,
+                    stroke = if (isHighlighted) null else currentTheme.keyBorder.toInt()
                 )
                 layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) }
-                setOnClickListener {
-                    composingBuffer.clear()
-                    currentInputConnection?.commitText("$word ", 1)
-                    refreshSuggestionsUI()
+                    0,
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    1f
+                ).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(2)
                 }
+                setOnClickListener { applySuggestionCandidate(cand.text) }
             }
             suggestionStripRow.addView(chip)
         }
-        utilityIconsScroll.visibility = View.GONE
         suggestionStripScroll.visibility = View.VISIBLE
     }
 
@@ -899,11 +1333,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         when (state) {
             is VoiceSessionState.Idle -> {
                 inlineVoiceBar.visibility = View.GONE
-                if (composingBuffer.isEmpty()) {
-                    utilityIconsScroll.visibility = View.VISIBLE
-                } else {
-                    suggestionStripScroll.visibility = View.VISIBLE
-                }
+                utilityIconsScroll.visibility = View.VISIBLE
+                refreshSuggestionsUI()
             }
 
             is VoiceSessionState.Listening -> {
@@ -971,6 +1402,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun renderActiveBodyPanel() {
         val container = BornoVoiceApplication.container(this)
         bodyContainer.removeAllViews()
+        refreshSuggestionsUI()
 
         when (activePanel) {
             ActivePanel.KEYBOARD -> {
@@ -979,17 +1411,22 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             ActivePanel.TOOLS -> {
-                val oneHandedLabel = when (currentSettings.oneHandedMode) {
-                    OneHandedMode.OFF -> "One-Hand"
-                    OneHandedMode.LEFT -> "Left Hand"
-                    OneHandedMode.RIGHT -> "Right Hand"
+                val isResizeCustom = currentSettings.isFloatingMode ||
+                    currentSettings.oneHandedMode != OneHandedMode.OFF ||
+                    currentSettings.customRowHeightDp in 36..68
+                val resizeBadge = when {
+                    currentSettings.isFloatingMode -> "Floating"
+                    currentSettings.oneHandedMode == OneHandedMode.LEFT -> "Left Hand"
+                    currentSettings.oneHandedMode == OneHandedMode.RIGHT -> "Right Hand"
+                    else -> "Resize"
                 }
                 val panel = KeyboardOverlayPanels.buildToolsPanel(
                     context = this,
                     theme = currentTheme,
                     isCapsLockOn = currentSettings.allCapsLock || currentLayer == KeyboardLayer.CAPS_LOCK,
                     isNumberRowOn = currentSettings.showNumberRow,
-                    oneHandedLabel = oneHandedLabel,
+                    isResizeOrFloatingActive = isResizeCustom || isResizePanelOpen,
+                    resizeModeBadge = resizeBadge,
                     activeLanguageBadge = currentSettings.activeLanguage.shortCode,
                     onOpenThemes = { togglePanel(ActivePanel.THEMES) },
                     onOpenSettings = { openAppDestination(MainActivity.DEST_SETTINGS) },
@@ -997,15 +1434,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         toggleAllCapsLock()
                         renderActiveBodyPanel()
                     },
-                    onCycleOneHanded = {
-                        val nextMode = when (currentSettings.oneHandedMode) {
-                            OneHandedMode.OFF -> OneHandedMode.RIGHT
-                            OneHandedMode.RIGHT -> OneHandedMode.LEFT
-                            OneHandedMode.LEFT -> OneHandedMode.OFF
-                        }
-                        container.keyboardPreferences.updateSettings { it.copy(oneHandedMode = nextMode) }
-                        currentSettings = currentSettings.copy(oneHandedMode = nextMode)
-                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                    onOpenResizeMove = {
+                        isResizePanelOpen = true
+                        activePanel = ActivePanel.KEYBOARD
+                        renderResizeControlBar()
+                        applyThemeStyling()
                         renderActiveBodyPanel()
                     },
                     onToggleNumberRow = {
