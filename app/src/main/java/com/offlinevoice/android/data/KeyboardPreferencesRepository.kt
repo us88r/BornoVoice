@@ -33,6 +33,9 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val MAX_RECENT_EMOJIS = 36
 
         private const val K_SHOW_NUMBER_ROW = "show_number_row"
+        private const val K_SHOW_COMMA_KEY = "show_comma_key"
+        private const val K_SHOW_PERIOD_KEY = "show_period_key"
+        private const val K_LONG_PRESS_SYMBOLS = "long_press_for_symbols"
         private const val K_SOUND_ENABLED = "keypress_sound_enabled"
         private const val K_SOUND_VOLUME = "keypress_sound_volume"
         private const val K_HAPTIC_ENABLED = "haptic_enabled"
@@ -232,6 +235,9 @@ class KeyboardPreferencesRepository(context: Context) {
 
         return KeyboardSettings(
             showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
+            showCommaKey = prefs.getBoolean(K_SHOW_COMMA_KEY, true),
+            showPeriodKey = prefs.getBoolean(K_SHOW_PERIOD_KEY, true),
+            longPressForSymbols = prefs.getBoolean(K_LONG_PRESS_SYMBOLS, true),
             keypressSoundEnabled = prefs.getBoolean(K_SOUND_ENABLED, false),
             keypressSoundVolume = prefs.getFloat(K_SOUND_VOLUME, 0.5f).coerceIn(0f, 1f),
             hapticEnabled = prefs.getBoolean(K_HAPTIC_ENABLED, true),
@@ -263,6 +269,9 @@ class KeyboardPreferencesRepository(context: Context) {
     private fun writeSettings(s: KeyboardSettings) {
         prefs.edit()
             .putBoolean(K_SHOW_NUMBER_ROW, s.showNumberRow)
+            .putBoolean(K_SHOW_COMMA_KEY, s.showCommaKey)
+            .putBoolean(K_SHOW_PERIOD_KEY, s.showPeriodKey)
+            .putBoolean(K_LONG_PRESS_SYMBOLS, s.longPressForSymbols)
             .putBoolean(K_SOUND_ENABLED, s.keypressSoundEnabled)
             .putFloat(K_SOUND_VOLUME, s.keypressSoundVolume)
             .putBoolean(K_HAPTIC_ENABLED, s.hapticEnabled)

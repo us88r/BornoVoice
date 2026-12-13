@@ -116,6 +116,9 @@ data class KeyDesignConfig(
 data class KeyboardSettings(
     // Preferences
     val showNumberRow: Boolean = true,
+    val showCommaKey: Boolean = true,
+    val showPeriodKey: Boolean = true,
+    val longPressForSymbols: Boolean = true,
     val keypressSoundEnabled: Boolean = false,
     val keypressSoundVolume: Float = 0.5f,
     val hapticEnabled: Boolean = true,

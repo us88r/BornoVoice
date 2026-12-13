@@ -446,6 +446,18 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         container.keyboardPreferences.updateSettings { it.copy(showNumberRow = enabled) }
     }
 
+    fun setShowCommaKey(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(showCommaKey = enabled) }
+    }
+
+    fun setShowPeriodKey(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(showPeriodKey = enabled) }
+    }
+
+    fun setLongPressForSymbols(enabled: Boolean) {
+        container.keyboardPreferences.updateSettings { it.copy(longPressForSymbols = enabled) }
+    }
+
     fun setKeypressSoundEnabled(enabled: Boolean) {
         container.keyboardPreferences.updateSettings { it.copy(keypressSoundEnabled = enabled) }
     }

@@ -110,11 +110,12 @@ class KeyboardCanvasView(
         if (gestureConsumed) return@Runnable
         when (val action = key.spec.action) {
             is KeyAction.Text -> {
-                if (action.longPressOptions.isNotEmpty()) {
+                if (settings.longPressForSymbols && action.longPressOptions.isNotEmpty()) {
                     longPressTriggered = true
                     longPressOptions = action.longPressOptions
                     longPressSelectedIdx = 0
                     longPressAnchorRect = key.rect
+                    listener.onKeyPressedFeedback(action)
                     invalidate()
                 }
             }
@@ -152,6 +153,7 @@ class KeyboardCanvasView(
     }
 
     fun applyState(newSettings: KeyboardSettings, newLayer: KeyboardLayer) {
+        val oldRowCount = rows.size
         val heightChanged = settings.heightPreset != newSettings.heightPreset ||
             settings.showNumberRow != newSettings.showNumberRow
         val bgChanged = settings.keyDesign.customBackgroundPath != newSettings.keyDesign.customBackgroundPath ||
@@ -166,7 +168,7 @@ class KeyboardCanvasView(
             loadCustomBackgroundIfNeeded()
         }
 
-        if (heightChanged) {
+        if (heightChanged || rows.size != oldRowCount) {
             requestLayout()
         } else {
             computeKeyBounds(width, height)
@@ -196,7 +198,10 @@ class KeyboardCanvasView(
         rows = KeyboardLayoutProvider.buildRows(
             language = settings.activeLanguage,
             layer = layer,
-            showNumberRow = settings.showNumberRow
+            showNumberRow = settings.showNumberRow,
+            showCommaKey = settings.showCommaKey,
+            showPeriodKey = settings.showPeriodKey,
+            showSymbolHints = settings.longPressForSymbols
         )
     }
 
@@ -433,16 +438,18 @@ class KeyboardCanvasView(
                     Typeface.SANS_SERIF
                 }
 
-                val baselineY = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
+                val hasSub = !spec.subLabel.isNullOrEmpty() && rect.width() > dp(24f)
+                val centerYOffset = if (hasSub) dp(1.8f) else 0f
+                val baselineY = rect.centerY() + centerYOffset - (labelPaint.descent() + labelPaint.ascent()) / 2f
                 canvas.drawText(spec.label, rect.centerX(), baselineY, labelPaint)
             }
 
-            // Optional top-right sub-label hint for non-Latin shift/conjunct alternates
+            // Subtle top-right secondary symbol hint (e.g. q%, w\, e|, a@, m?)
             val sub = spec.subLabel
-            if (!sub.isNullOrEmpty() && rect.width() > dp(26f)) {
+            if (!sub.isNullOrEmpty() && rect.width() > dp(24f)) {
                 subLabelPaint.color = theme.keySubText.toInt()
                 subLabelPaint.textSize = sp(9.5f)
-                canvas.drawText(sub, rect.right - dp(4f), rect.top + dp(11f), subLabelPaint)
+                canvas.drawText(sub, rect.right - dp(3.5f), rect.top + dp(10.5f), subLabelPaint)
             }
         }
     }
@@ -469,7 +476,11 @@ class KeyboardCanvasView(
                 if (idx == longPressSelectedIdx) {
                     popupBgPaint.color = theme.accent.toInt()
                     canvas.drawRoundRect(cellRect, dp(7f), dp(7f), popupBgPaint)
-                    popupTextPaint.color = 0xFFFFFFFF.toInt()
+                    popupTextPaint.color = if (Color.luminance(theme.accent.toInt()) > 0.55f) {
+                        0xFF0A0F0E.toInt()
+                    } else {
+                        0xFFFFFFFF.toInt()
+                    }
                 } else {
                     popupTextPaint.color = theme.keyText.toInt()
                 }

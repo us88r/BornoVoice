@@ -2,30 +2,79 @@ package com.offlinevoice.core.keyboard
 
 /**
  * Pure-Kotlin multi-language keyboard layout provider supporting all 12 languages,
- * Shift layers (including Bangla Probhat/National conjuncts & vowels), Number rows,
- * Symbols layers, and long-press alternate characters.
+ * permanent top Number Row, QWERTY secondary symbol hints, calculator-style 3x3 numeric
+ * & symbol pad (?123), full symbols sheet (!?#), Shift/Caps layers, and long-press alternates.
  */
 object KeyboardLayoutProvider {
+
+    /**
+     * Standard QWERTY secondary symbol hint mapping displayed subtly in the top-right corner
+     * of each letter key and surfaced first in its long-press popup.
+     */
+    private val qwertySymbolHints: Map<String, String> = mapOf(
+        "q" to "%",
+        "w" to "\\",
+        "e" to "|",
+        "r" to "=",
+        "t" to "[",
+        "y" to "]",
+        "u" to "<",
+        "i" to ">",
+        "o" to "{",
+        "p" to "}",
+        "a" to "@",
+        "s" to "#",
+        "d" to "$",
+        "f" to "_",
+        "g" to "&",
+        "h" to "-",
+        "j" to "+",
+        "k" to "(",
+        "l" to ")",
+        "z" to "*",
+        "x" to "\"",
+        "c" to "'",
+        "v" to ":",
+        "b" to ";",
+        "n" to "!",
+        "m" to "?"
+    )
 
     fun buildRows(
         language: KeyboardLanguageId,
         layer: KeyboardLayer,
-        showNumberRow: Boolean
+        showNumberRow: Boolean,
+        showCommaKey: Boolean = true,
+        showPeriodKey: Boolean = true,
+        showSymbolHints: Boolean = true
     ): List<List<KeySpec>> {
+        // Calculator-style 3x3 numeric & math symbol pad (?123) is a complete 4-row grid
+        if (layer == KeyboardLayer.SYMBOLS_1) {
+            return buildCalculatorNumericRows(language)
+        }
+
         val rows = mutableListOf<List<KeySpec>>()
 
-        if (showNumberRow && layer != KeyboardLayer.SYMBOLS_1 && layer != KeyboardLayer.SYMBOLS_2) {
+        if (showNumberRow && layer != KeyboardLayer.SYMBOLS_2) {
             rows.add(buildNumberRow(language))
         }
 
-        val alphaRows = when (layer) {
-            KeyboardLayer.SYMBOLS_1 -> buildSymbols1Rows(language)
+        val bodyRows = when (layer) {
             KeyboardLayer.SYMBOLS_2 -> buildSymbols2Rows()
-            KeyboardLayer.NORMAL -> buildLanguageRows(language, shifted = false)
-            KeyboardLayer.SHIFT, KeyboardLayer.CAPS_LOCK -> buildLanguageRows(language, shifted = true)
+            KeyboardLayer.NORMAL -> buildLanguageRows(language, shifted = false, showSymbolHints = showSymbolHints)
+            KeyboardLayer.SHIFT, KeyboardLayer.CAPS_LOCK ->
+                buildLanguageRows(language, shifted = true, showSymbolHints = showSymbolHints)
+            KeyboardLayer.SYMBOLS_1 -> emptyList()
         }
-        rows.addAll(alphaRows)
-        rows.add(buildBottomRow(language, layer))
+        rows.addAll(bodyRows)
+        rows.add(
+            buildBottomRow(
+                language = language,
+                layer = layer,
+                showCommaKey = showCommaKey,
+                showPeriodKey = showPeriodKey
+            )
+        )
         return rows
     }
 
@@ -38,74 +87,102 @@ object KeyboardLayoutProvider {
             else -> listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
         }
         val ascii = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
+        val fractions = listOf(
+            listOf("¹", "½", "⅓", "¼"),
+            listOf("²", "⅔"),
+            listOf("³", "¾"),
+            listOf("⁴"),
+            listOf("⁵"),
+            listOf("⁶"),
+            listOf("⁷"),
+            listOf("⁸"),
+            listOf("⁹"),
+            listOf("⁰", "∅")
+        )
         return digits.mapIndexed { idx, d ->
-            val alts = if (d != ascii[idx]) listOf(ascii[idx]) else emptyList()
-            KeySpec(label = d, action = KeyAction.Text(d, alts), weight = 1f)
+            val alts = buildList {
+                if (d != ascii[idx]) add(ascii[idx])
+                addAll(fractions[idx])
+            }
+            KeySpec(label = d, subLabel = null, action = KeyAction.Text(d, alts), weight = 1f)
         }
     }
 
     private fun buildLanguageRows(
         language: KeyboardLanguageId,
-        shifted: Boolean
+        shifted: Boolean,
+        showSymbolHints: Boolean
     ): List<List<KeySpec>> {
         return when (language) {
             KeyboardLanguageId.EN_QWERTY,
             KeyboardLanguageId.BN_AVRO,
             KeyboardLanguageId.HI_PHONETIC,
-            KeyboardLanguageId.JAPANESE -> buildLatinQwertyRows(shifted, extraAccents = false)
+            KeyboardLanguageId.JAPANESE -> buildLatinQwertyRows(shifted, showSymbolHints)
 
-            KeyboardLanguageId.SPANISH -> buildSpanishRows(shifted)
-            KeyboardLanguageId.FRENCH -> buildFrenchAzertyRows(shifted)
-            KeyboardLanguageId.GERMAN -> buildGermanQwertzRows(shifted)
+            KeyboardLanguageId.SPANISH -> buildSpanishRows(shifted, showSymbolHints)
+            KeyboardLanguageId.FRENCH -> buildFrenchAzertyRows(shifted, showSymbolHints)
+            KeyboardLanguageId.GERMAN -> buildGermanQwertzRows(shifted, showSymbolHints)
             KeyboardLanguageId.RUSSIAN -> buildRussianRows(shifted)
-            KeyboardLanguageId.BN_PROBHAT -> buildBanglaProbhatRows(shifted)
+            KeyboardLanguageId.BN_PROBHAT -> buildBanglaProbhatRows(shifted, showSymbolHints)
             KeyboardLanguageId.HI_INSCRIPT -> buildHindiInscriptRows(shifted)
             KeyboardLanguageId.ARABIC -> buildArabicRows(shifted)
             KeyboardLanguageId.URDU -> buildUrduRows(shifted)
         }
     }
 
-    private fun buildLatinQwertyRows(shifted: Boolean, extraAccents: Boolean): List<List<KeySpec>> {
+    private fun buildLatinQwertyRows(shifted: Boolean, showSymbolHints: Boolean): List<List<KeySpec>> {
         val r1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
         val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l")
         val r3 = listOf("z", "x", "c", "v", "b", "n", "m")
         return listOf(
-            r1.map { charKey(it, shifted, latinAccents(it)) },
-            r2.map { charKey(it, shifted, latinAccents(it)) },
-            buildThirdRowWithShiftAndBackspace(r3.map { charKey(it, shifted, latinAccents(it)) }, shifted)
+            r1.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            r2.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            buildThirdRowWithShiftAndBackspace(
+                r3.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+                shifted
+            )
         )
     }
 
-    private fun buildSpanishRows(shifted: Boolean): List<List<KeySpec>> {
+    private fun buildSpanishRows(shifted: Boolean, showSymbolHints: Boolean): List<List<KeySpec>> {
         val r1 = listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p")
         val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ñ")
         val r3 = listOf("z", "x", "c", "v", "b", "n", "m")
         return listOf(
-            r1.map { charKey(it, shifted, latinAccents(it)) },
-            r2.map { charKey(it, shifted, latinAccents(it)) },
-            buildThirdRowWithShiftAndBackspace(r3.map { charKey(it, shifted, latinAccents(it)) }, shifted)
+            r1.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            r2.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            buildThirdRowWithShiftAndBackspace(
+                r3.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+                shifted
+            )
         )
     }
 
-    private fun buildFrenchAzertyRows(shifted: Boolean): List<List<KeySpec>> {
+    private fun buildFrenchAzertyRows(shifted: Boolean, showSymbolHints: Boolean): List<List<KeySpec>> {
         val r1 = listOf("a", "z", "e", "r", "t", "y", "u", "i", "o", "p")
         val r2 = listOf("q", "s", "d", "f", "g", "h", "j", "k", "l", "m")
         val r3 = listOf("w", "x", "c", "v", "b", "n", "'")
         return listOf(
-            r1.map { charKey(it, shifted, latinAccents(it)) },
-            r2.map { charKey(it, shifted, latinAccents(it)) },
-            buildThirdRowWithShiftAndBackspace(r3.map { charKey(it, shifted, latinAccents(it)) }, shifted)
+            r1.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            r2.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            buildThirdRowWithShiftAndBackspace(
+                r3.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+                shifted
+            )
         )
     }
 
-    private fun buildGermanQwertzRows(shifted: Boolean): List<List<KeySpec>> {
+    private fun buildGermanQwertzRows(shifted: Boolean, showSymbolHints: Boolean): List<List<KeySpec>> {
         val r1 = listOf("q", "w", "e", "r", "t", "z", "u", "i", "o", "p", "ü")
         val r2 = listOf("a", "s", "d", "f", "g", "h", "j", "k", "l", "ö", "ä")
         val r3 = listOf("y", "x", "c", "v", "b", "n", "m", "ß")
         return listOf(
-            r1.map { charKey(it, shifted, latinAccents(it)) },
-            r2.map { charKey(it, shifted, latinAccents(it)) },
-            buildThirdRowWithShiftAndBackspace(r3.map { charKey(it, shifted, latinAccents(it)) }, shifted)
+            r1.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            r2.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+            buildThirdRowWithShiftAndBackspace(
+                r3.map { qwertyLetterKey(it, shifted, showSymbolHints) },
+                shifted
+            )
         )
     }
 
@@ -125,7 +202,7 @@ object KeyboardLayoutProvider {
      * - Normal layer: everyday Bengali consonants, vowel signs (কার), and hasanta (্) for conjuncts.
      * - Shift layer: independent vowels (স্বরবর্ণ), aspirated consonants, and common যুক্তাক্ষর (ক্ষ, জ্ঞ, ঞ্চ, ন্ত, স্ত).
      */
-    private fun buildBanglaProbhatRows(shifted: Boolean): List<List<KeySpec>> {
+    private fun buildBanglaProbhatRows(shifted: Boolean, showSymbolHints: Boolean): List<List<KeySpec>> {
         return if (!shifted) {
             val r1 = listOf(
                 Pair("দ", listOf("ধ", "দ্ব")),
@@ -162,9 +239,12 @@ object KeyboardLayoutProvider {
                 Pair("্", listOf("ঁ", "ঃ"))
             )
             listOf(
-                r1.map { directKey(it.first, it.second) },
-                r2.map { directKey(it.first, it.second) },
-                buildThirdRowWithShiftAndBackspace(r3.map { directKey(it.first, it.second) }, false)
+                r1.map { directKey(it.first, it.second, showHint = showSymbolHints) },
+                r2.map { directKey(it.first, it.second, showHint = showSymbolHints) },
+                buildThirdRowWithShiftAndBackspace(
+                    r3.map { directKey(it.first, it.second, showHint = showSymbolHints) },
+                    false
+                )
             )
         } else {
             // Shift layer: স্বরবর্ণ, aspirated consonants, and যুক্তাক্ষর (conjuncts)
@@ -245,32 +325,63 @@ object KeyboardLayoutProvider {
         }
     }
 
-    private fun buildSymbols1Rows(language: KeyboardLanguageId): List<List<KeySpec>> {
-        val r1 = listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0")
-        val r2 = listOf("@", "#", "৳", "₹", "$", "_", "&", "-", "+", "(")
-        val r3 = listOf("*", "\"", "'", ":", ";", "!", "?", ")")
-        val currencyAlts = listOf("৳", "₹", "$", "€", "£", "¥")
+    /**
+     * Calculator-style 3x3 numeric pad (1–9 and 0 at the bottom) with math/common symbols
+     * (+, -, *, /, %, =, !?#, Backspace, Enter) and ABC toggle to return to letters.
+     */
+    private fun buildCalculatorNumericRows(language: KeyboardLanguageId): List<List<KeySpec>> {
+        val abcLabel = if (language == KeyboardLanguageId.BN_PROBHAT) "কখগ" else "ABC"
+        val period = language.periodChar
         return listOf(
-            r1.map { directKey(it) },
-            r2.map { directKey(it, if (it == "$") currencyAlts else emptyList()) },
+            // Row 1: + | 1 | 2 | 3 | %
             listOf(
-                KeySpec(label = "=\\<", action = KeyAction.ToggleSymbolsAlt, weight = 1.45f, isFunctional = true)
-            ) + r3.map { directKey(it) } + listOf(
-                KeySpec(label = "⌫", action = KeyAction.Backspace, weight = 1.45f, isFunctional = true)
+                KeySpec(label = "+", action = KeyAction.Text("+", listOf("±", "∞")), weight = 1.0f, isFunctional = true),
+                KeySpec(label = "1", action = KeyAction.Text("1", listOf("¹", "½", "⅓", "¼")), weight = 1.25f),
+                KeySpec(label = "2", action = KeyAction.Text("2", listOf("²", "⅔")), weight = 1.25f),
+                KeySpec(label = "3", action = KeyAction.Text("3", listOf("³", "¾")), weight = 1.25f),
+                KeySpec(label = "%", action = KeyAction.Text("%", listOf("‰", "°")), weight = 1.1f, isFunctional = true)
+            ),
+            // Row 2: - | 4 | 5 | 6 | /
+            listOf(
+                KeySpec(label = "-", action = KeyAction.Text("-", listOf("–", "—", "_")), weight = 1.0f, isFunctional = true),
+                KeySpec(label = "4", action = KeyAction.Text("4", listOf("⁴")), weight = 1.25f),
+                KeySpec(label = "5", action = KeyAction.Text("5", listOf("⁵")), weight = 1.25f),
+                KeySpec(label = "6", action = KeyAction.Text("6", listOf("⁶")), weight = 1.25f),
+                KeySpec(label = "/", action = KeyAction.Text("/", listOf("÷", "\\")), weight = 1.1f, isFunctional = true)
+            ),
+            // Row 3: * | 7 | 8 | 9 | Backspace
+            listOf(
+                KeySpec(label = "*", action = KeyAction.Text("*", listOf("×", "•", "★")), weight = 1.0f, isFunctional = true),
+                KeySpec(label = "7", action = KeyAction.Text("7", listOf("⁷")), weight = 1.25f),
+                KeySpec(label = "8", action = KeyAction.Text("8", listOf("⁸")), weight = 1.25f),
+                KeySpec(label = "9", action = KeyAction.Text("9", listOf("⁹")), weight = 1.25f),
+                KeySpec(label = "⌫", action = KeyAction.Backspace, weight = 1.1f, isFunctional = true)
+            ),
+            // Row 4: ABC | !?# | 0 | = | Enter
+            listOf(
+                KeySpec(label = abcLabel, action = KeyAction.ToggleSymbols, weight = 1.0f, isFunctional = true),
+                KeySpec(label = "!?#", action = KeyAction.ToggleSymbolsAlt, weight = 1.25f, isFunctional = true),
+                KeySpec(label = "0", action = KeyAction.Text("0", listOf("+", "⁰", period, ",")), weight = 1.25f),
+                KeySpec(label = "=", action = KeyAction.Text("=", listOf("≠", "≈", "≤", "≥", period, ",")), weight = 1.25f, isFunctional = true),
+                KeySpec(label = "↵", action = KeyAction.Enter, weight = 1.1f, isFunctional = true, isPrimaryAction = true)
             )
         )
     }
 
+    /**
+     * Extended symbols sheet (!?#) with punctuation, currencies, brackets, and math glyphs.
+     */
     private fun buildSymbols2Rows(): List<List<KeySpec>> {
-        val r1 = listOf("~", "`", "|", "•", "√", "π", "÷", "×", "¶", "∆")
-        val r2 = listOf("£", "€", "¥", "¢", "^", "°", "=", "{", "}", "\\")
-        val r3 = listOf("%", "©", "®", "™", "✓", "[", "]", "।")
+        val r1 = listOf("@", "#", "৳", "₹", "$", "_", "&", "-", "+", "(")
+        val r2 = listOf("*", "\"", "'", ":", ";", "!", "?", ")", "/", "\\")
+        val r3 = listOf("~", "`", "|", "•", "√", "π", "÷", "×")
+        val currencyAlts = listOf("৳", "₹", "$", "€", "£", "¥")
         return listOf(
-            r1.map { directKey(it) },
-            r2.map { directKey(it) },
+            r1.map { directKey(it, if (it == "$") currencyAlts else emptyList(), showHint = false) },
+            r2.map { directKey(it, emptyList(), showHint = false) },
             listOf(
-                KeySpec(label = "?123", action = KeyAction.ToggleSymbols, weight = 1.45f, isFunctional = true)
-            ) + r3.map { directKey(it) } + listOf(
+                KeySpec(label = "123", action = KeyAction.ToggleSymbolsAlt, weight = 1.45f, isFunctional = true)
+            ) + r3.map { directKey(it, emptyList(), showHint = false) } + listOf(
                 KeySpec(label = "⌫", action = KeyAction.Backspace, weight = 1.45f, isFunctional = true)
             )
         )
@@ -301,7 +412,12 @@ object KeyboardLayoutProvider {
         }
     }
 
-    private fun buildBottomRow(language: KeyboardLanguageId, layer: KeyboardLayer): List<KeySpec> {
+    private fun buildBottomRow(
+        language: KeyboardLanguageId,
+        layer: KeyboardLayer,
+        showCommaKey: Boolean,
+        showPeriodKey: Boolean
+    ): List<KeySpec> {
         val symLabel = if (layer == KeyboardLayer.SYMBOLS_1 || layer == KeyboardLayer.SYMBOLS_2) {
             if (language == KeyboardLanguageId.BN_PROBHAT) "কখগ" else "ABC"
         } else {
@@ -310,14 +426,74 @@ object KeyboardLayoutProvider {
         val period = language.periodChar
         val comma = if (language == KeyboardLanguageId.ARABIC || language == KeyboardLanguageId.URDU) "،" else ","
 
-        return listOf(
-            KeySpec(label = symLabel, action = KeyAction.ToggleSymbols, weight = 1.4f, isFunctional = true),
-            KeySpec(label = "😊", action = KeyAction.Emoji, weight = 1.0f, isFunctional = true),
-            KeySpec(label = "🌐", action = KeyAction.Globe, weight = 1.0f, isFunctional = true),
-            KeySpec(label = comma, action = KeyAction.Text(comma, listOf(";", ":", "!")), weight = 0.85f, isFunctional = true),
-            KeySpec(label = language.nativeName, action = KeyAction.Space, weight = 3.55f),
-            KeySpec(label = period, action = KeyAction.Text(period, listOf("?", "!", "…", "।", ".")), weight = 0.9f, isFunctional = true),
-            KeySpec(label = "↵", action = KeyAction.Enter, weight = 1.5f, isFunctional = true, isPrimaryAction = true)
+        // Distribute freed weight cleanly to Spacebar if Comma or Period key is hidden in Preferences
+        var spaceWeight = 3.55f
+        if (!showCommaKey) spaceWeight += 0.9f
+        if (!showPeriodKey) spaceWeight += 0.95f
+
+        return buildList {
+            add(KeySpec(label = symLabel, action = KeyAction.ToggleSymbols, weight = 1.4f, isFunctional = true))
+            add(KeySpec(label = "🌐", action = KeyAction.Globe, weight = 1.0f, isFunctional = true))
+            if (showCommaKey) {
+                add(
+                    KeySpec(
+                        label = comma,
+                        action = KeyAction.Text(comma, listOf(";", ":", "!", "?", "'", "\"")),
+                        weight = 0.9f,
+                        isFunctional = true
+                    )
+                )
+            }
+            add(KeySpec(label = language.nativeName, action = KeyAction.Space, weight = spaceWeight))
+            if (showPeriodKey) {
+                add(
+                    KeySpec(
+                        label = period,
+                        action = KeyAction.Text(period, listOf("?", "!", "…", "।", ",", "@", "#")),
+                        weight = 0.95f,
+                        isFunctional = true
+                    )
+                )
+            }
+            add(
+                KeySpec(
+                    label = "↵",
+                    action = KeyAction.Enter,
+                    weight = 1.5f,
+                    isFunctional = true,
+                    isPrimaryAction = true
+                )
+            )
+        }
+    }
+
+    /**
+     * Builds a QWERTY letter key with its subtle top-right symbol hint (e.g., q%, w\, e|, ..., m?)
+     * and smooth long-press popup options combining the hinted symbol first + accents/alternates.
+     */
+    private fun qwertyLetterKey(
+        ch: String,
+        shifted: Boolean,
+        showSymbolHints: Boolean
+    ): KeySpec {
+        val lower = ch.lowercase()
+        val text = if (shifted) ch.uppercase() else ch
+        val symbolHint = qwertySymbolHints[lower]
+        val accents = latinAccents(lower).let { list ->
+            if (shifted) list.map { it.uppercase() } else list
+        }
+        val currencyAlts = if (lower == "d") listOf("৳", "₹", "€", "£") else emptyList()
+        val longPressOptions = buildList {
+            if (symbolHint != null) add(symbolHint)
+            addAll(currencyAlts)
+            addAll(accents)
+        }.distinct()
+
+        return KeySpec(
+            label = text,
+            subLabel = if (showSymbolHints) symbolHint else null,
+            action = KeyAction.Text(text, longPressOptions),
+            weight = 1f
         )
     }
 
@@ -332,10 +508,14 @@ object KeyboardLayoutProvider {
         )
     }
 
-    private fun directKey(ch: String, alts: List<String> = emptyList()): KeySpec {
+    private fun directKey(
+        ch: String,
+        alts: List<String> = emptyList(),
+        showHint: Boolean = true
+    ): KeySpec {
         return KeySpec(
             label = ch,
-            subLabel = alts.firstOrNull(),
+            subLabel = if (showHint) alts.firstOrNull() else null,
             action = KeyAction.Text(ch, alts),
             weight = 1f
         )

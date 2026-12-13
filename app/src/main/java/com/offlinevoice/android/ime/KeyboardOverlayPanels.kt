@@ -491,6 +491,147 @@ object KeyboardOverlayPanels {
         return root
     }
 
+    fun buildToolsPanel(
+        context: Context,
+        theme: KeyboardThemeSpec,
+        isCapsLockOn: Boolean,
+        isNumberRowOn: Boolean,
+        oneHandedLabel: String,
+        activeLanguageBadge: String,
+        onOpenThemes: () -> Unit,
+        onOpenSettings: () -> Unit,
+        onToggleCapsLock: () -> Unit,
+        onCycleOneHanded: () -> Unit,
+        onToggleNumberRow: () -> Unit,
+        onOpenEmoji: () -> Unit,
+        onCycleLanguage: () -> Unit,
+        onOpenClipboard: () -> Unit,
+        onClose: () -> Unit
+    ): View {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(theme.bgStart.toInt())
+            setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 236)
+            )
+        }
+
+        // Header
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(context, 34)
+            ).apply { bottomMargin = dp(context, 8) }
+        }
+        val title = TextView(context).apply {
+            text = "Keyboard Tools"
+            setTextColor(theme.keyText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        header.addView(title)
+        header.addView(createChip(context, "Done", theme.accent.toInt(), contrastText(theme.accent.toInt())) {
+            onClose()
+        })
+        root.addView(header)
+
+        data class ToolTile(
+            val icon: String,
+            val label: String,
+            val isActive: Boolean = false,
+            val onClick: () -> Unit
+        )
+
+        val tiles = listOf(
+            ToolTile("🎨", "Themes", false, onOpenThemes),
+            ToolTile("⚙️", "Settings", false, onOpenSettings),
+            ToolTile("⇪", if (isCapsLockOn) "CAPS On" else "CAPS Off", isCapsLockOn, onToggleCapsLock),
+            ToolTile("✋", oneHandedLabel, oneHandedLabel != "One-Hand", onCycleOneHanded),
+            ToolTile("123", if (isNumberRowOn) "Num On" else "Num Off", isNumberRowOn, onToggleNumberRow),
+            ToolTile("😊", "Emoji", false, onOpenEmoji),
+            ToolTile("🌐", activeLanguageBadge, false, onCycleLanguage),
+            ToolTile("📋", "Clipboard", false, onOpenClipboard)
+        )
+
+        val gridCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+
+        tiles.chunked(4).forEach { rowTiles ->
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f
+                ).apply { bottomMargin = dp(context, 8) }
+            }
+            for (tile in rowTiles) {
+                val cardBg = if (tile.isActive) theme.accent.toInt() else theme.keyBg.toInt()
+                val textColor = if (tile.isActive) contrastText(cardBg) else theme.keyText.toInt()
+                val card = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = rounded(
+                        context = context,
+                        fill = cardBg,
+                        radiusDp = 12f,
+                        stroke = if (tile.isActive) null else theme.keyBorder.toInt()
+                    )
+                    setPadding(dp(context, 4), dp(context, 8), dp(context, 4), dp(context, 8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        1f
+                    ).apply {
+                        marginStart = dp(context, 4)
+                        marginEnd = dp(context, 4)
+                    }
+                    setOnClickListener { tile.onClick() }
+                }
+
+                val iconTv = TextView(context).apply {
+                    text = tile.icon
+                    gravity = Gravity.CENTER
+                    setTextColor(textColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (tile.icon.length > 2) 13.5f else 19f)
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+                val labelTv = TextView(context).apply {
+                    text = tile.label
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(textColor)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(context, 4) }
+                }
+
+                card.addView(iconTv)
+                card.addView(labelTv)
+                row.addView(card)
+            }
+            gridCol.addView(row)
+        }
+
+        root.addView(gridCol)
+        return root
+    }
+
     private fun createChip(
         context: Context,
         label: String,

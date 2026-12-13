@@ -115,7 +115,7 @@ fun KeyboardSettingsMenuScreen(
                     SettingsMenuRow(
                         icon = Icons.Filled.Tune,
                         title = "Preferences",
-                        subtitle = "Number row, ALL CAPS, sound, vibration, gestures & height",
+                        subtitle = "Number row, comma/period keys, long-press symbols, sound & vibration",
                         tag = "kb_menu_preferences",
                         onClick = { onOpenSection(SettingsSection.PREFERENCES) }
                     )
@@ -306,6 +306,9 @@ fun KeyboardLanguagesScreen(
 fun KeyboardPreferencesScreen(
     keyboardSettings: KeyboardSettings,
     onShowNumberRowChange: (Boolean) -> Unit,
+    onShowCommaKeyChange: (Boolean) -> Unit,
+    onShowPeriodKeyChange: (Boolean) -> Unit,
+    onLongPressForSymbolsChange: (Boolean) -> Unit,
     onAllCapsLockChange: (Boolean) -> Unit,
     onAutoCapChange: (Boolean) -> Unit,
     onDoubleSpaceChange: (Boolean) -> Unit,
@@ -356,6 +359,41 @@ fun KeyboardPreferencesScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 ToggleRow(
+                    title = "Comma Key (,)",
+                    subtitle = "Show a dedicated comma key to the left of the spacebar",
+                    checked = keyboardSettings.showCommaKey,
+                    onCheckedChange = onShowCommaKeyChange,
+                    tag = "setting_comma_key"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Full Stop Key (. / ।)",
+                    subtitle = "Show a dedicated period / dari key to the right of the spacebar",
+                    checked = keyboardSettings.showPeriodKey,
+                    onCheckedChange = onShowPeriodKeyChange,
+                    tag = "setting_period_key"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
+                    title = "Touch & Hold Keys for Symbols",
+                    subtitle = "Show subtle symbol hints on letter keys and hold any key to pick symbols or accents",
+                    checked = keyboardSettings.longPressForSymbols,
+                    onCheckedChange = onLongPressForSymbolsChange,
+                    tag = "setting_long_press_symbols"
+                )
+                if (keyboardSettings.longPressForSymbols) {
+                    SliderRow(
+                        label = "Long-Press Key Delay: ${keyboardSettings.longPressDelayMs} ms",
+                        value = keyboardSettings.longPressDelayMs.toFloat(),
+                        range = 150f..500f,
+                        onValueChange = { onLongPressDelayChange(it.toInt()) }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                ToggleRow(
                     title = "ALL CAPS Lock (Default Uppercase)",
                     subtitle = "Continuously type English & cased letters in UPPERCASE (synced with keyboard CAPS toggle)",
                     checked = keyboardSettings.allCapsLock,
@@ -379,14 +417,6 @@ fun KeyboardPreferencesScreen(
                     checked = keyboardSettings.doubleSpacePeriod,
                     onCheckedChange = onDoubleSpaceChange,
                     tag = "setting_double_space"
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SliderRow(
-                    label = "Long-Press Key Delay: ${keyboardSettings.longPressDelayMs} ms",
-                    value = keyboardSettings.longPressDelayMs.toFloat(),
-                    range = 150f..500f,
-                    onValueChange = { onLongPressDelayChange(it.toInt()) }
                 )
             }
 

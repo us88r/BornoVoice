@@ -275,6 +275,9 @@ private fun BornoVoiceRoot(
                             KeyboardPreferencesScreen(
                                 keyboardSettings = uiState.keyboardSettings,
                                 onShowNumberRowChange = viewModel::setShowNumberRow,
+                                onShowCommaKeyChange = viewModel::setShowCommaKey,
+                                onShowPeriodKeyChange = viewModel::setShowPeriodKey,
+                                onLongPressForSymbolsChange = viewModel::setLongPressForSymbols,
                                 onAllCapsLockChange = viewModel::setAllCapsLock,
                                 onAutoCapChange = viewModel::setAutoCapitalization,
                                 onDoubleSpaceChange = viewModel::setDoubleSpacePeriod,

@@ -1,6 +1,7 @@
 package com.offlinevoice.core
 
 import com.offlinevoice.core.keyboard.EmojiCatalog
+import com.offlinevoice.core.keyboard.KeyAction
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardLayer
 import com.offlinevoice.core.keyboard.KeyboardLayoutProvider
@@ -83,17 +84,76 @@ class CoreVoicePipelineTest {
     }
 
     @Test
-    fun capsLockLayerOutputsUppercaseLetters() {
-        val capsRows = KeyboardLayoutProvider.buildRows(
-            KeyboardLanguageId.EN_QWERTY,
-            KeyboardLayer.CAPS_LOCK,
-            showNumberRow = false
+    fun qwertySymbolHintsAndCapsLockWorkWithToggle() {
+        val hintedRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.EN_QWERTY,
+            layer = KeyboardLayer.CAPS_LOCK,
+            showNumberRow = false,
+            showSymbolHints = true
         )
-        val firstRowLabels = capsRows.first().map { it.label }
+        val firstRowLabels = hintedRows.first().map { it.label }
         assertEquals(listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"), firstRowLabels)
-        // Verify clean letter keys (no secondary corner shortcut hints)
-        val allLetterKeys = capsRows.take(3).flatten().filter { !it.isFunctional }
-        assertTrue(allLetterKeys.all { it.subLabel == null })
+
+        val expectedHints = mapOf(
+            "Q" to "%", "W" to "\\", "E" to "|", "R" to "=", "T" to "[",
+            "Y" to "]", "U" to "<", "I" to ">", "O" to "{", "P" to "}",
+            "A" to "@", "S" to "#", "D" to "$", "F" to "_", "G" to "&",
+            "H" to "-", "J" to "+", "K" to "(", "L" to ")",
+            "Z" to "*", "X" to "\"", "C" to "'", "V" to ":", "B" to ";",
+            "N" to "!", "M" to "?"
+        )
+        val allHintedLetters = hintedRows.take(3).flatten().filter { !it.isFunctional }
+        assertEquals(26, allHintedLetters.size)
+        for (key in allHintedLetters) {
+            val expected = expectedHints[key.label]
+            assertEquals("Hint mismatch for ${key.label}", expected, key.subLabel)
+            val textAction = key.action as KeyAction.Text
+            assertEquals("First long-press option should match hint for ${key.label}", expected, textAction.longPressOptions.first())
+        }
+
+        // When showSymbolHints is disabled, letter keys hide top-right corner hints
+        val cleanRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.EN_QWERTY,
+            layer = KeyboardLayer.NORMAL,
+            showNumberRow = false,
+            showSymbolHints = false
+        )
+        val allCleanLetters = cleanRows.take(3).flatten().filter { !it.isFunctional }
+        assertTrue(allCleanLetters.all { it.subLabel == null })
+    }
+
+    @Test
+    fun symbolsLayerRendersCalculatorNumpadAndBottomRowRespectsCommaPeriodToggles() {
+        val calcRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.EN_QWERTY,
+            layer = KeyboardLayer.SYMBOLS_1,
+            showNumberRow = true
+        )
+        assertEquals(4, calcRows.size)
+        assertEquals(listOf("+", "1", "2", "3", "%"), calcRows[0].map { it.label })
+        assertEquals(listOf("-", "4", "5", "6", "/"), calcRows[1].map { it.label })
+        assertEquals(listOf("*", "7", "8", "9", "⌫"), calcRows[2].map { it.label })
+        assertEquals(listOf("ABC", "!?#", "0", "=", "↵"), calcRows[3].map { it.label })
+
+        val bottomDefault = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.EN_QWERTY,
+            layer = KeyboardLayer.NORMAL,
+            showNumberRow = false,
+            showCommaKey = true,
+            showPeriodKey = true
+        ).last().map { it.label }
+        assertTrue(bottomDefault.contains(","))
+        assertTrue(bottomDefault.contains("."))
+
+        val bottomHidden = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.EN_QWERTY,
+            layer = KeyboardLayer.NORMAL,
+            showNumberRow = false,
+            showCommaKey = false,
+            showPeriodKey = false
+        ).last().map { it.label }
+        assertFalse(bottomHidden.contains(","))
+        assertFalse(bottomHidden.contains("."))
     }
 
     @Test

@@ -14,6 +14,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -21,6 +22,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.MainActivity
+import com.example.R
 import com.offlinevoice.android.BornoVoiceApplication
 import com.offlinevoice.android.ui.views.CompactWaveformView
 import com.offlinevoice.android.util.ClipboardHelper
@@ -33,6 +35,7 @@ import com.offlinevoice.core.keyboard.KeyboardLayer
 import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
+import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.PhoneticEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +58,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private enum class ActivePanel {
         KEYBOARD,
+        TOOLS,
         CLIPBOARD,
         EMOJI,
         THEMES
@@ -95,13 +99,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private lateinit var bodyContainer: FrameLayout
     private lateinit var keyboardCanvasView: KeyboardCanvasView
-    private lateinit var capsLockTopBtn: TextView
+    private lateinit var navBarSpacer: View
+    private lateinit var toolsTopBtn: ImageView
+    private lateinit var clipboardTopBtn: ImageView
+    private lateinit var emojiTopBtn: TextView
     private lateinit var atSymbolTopBtn: TextView
+    private lateinit var capsLockTopBtn: TextView
     private lateinit var banglaVoiceBtn: TextView
     private lateinit var englishVoiceBtn: TextView
-    private lateinit var emojiTopBtn: TextView
-    private lateinit var clipboardTopBtn: TextView
-    private lateinit var themeTopBtn: TextView
     private lateinit var settingsTopBtn: TextView
 
     override fun onCreate() {
@@ -151,21 +156,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             )
         }
 
-        capsLockTopBtn = TextView(this).apply {
-            text = "CAPS"
-            gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8), dp(5), dp(8), dp(5))
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(32)
-            ).apply { marginEnd = dp(4) }
-            setOnClickListener { toggleAllCapsLock() }
-        }
+        toolsTopBtn = createToolbarDrawableBtn(
+            resId = R.drawable.ic_keyboard_tools_grid,
+            description = "Keyboard tools menu"
+        ) { togglePanel(ActivePanel.TOOLS) }
 
-        clipboardTopBtn = createToolbarIconBtn("📋") { togglePanel(ActivePanel.CLIPBOARD) }
+        clipboardTopBtn = createToolbarDrawableBtn(
+            resId = R.drawable.ic_keyboard_clipboard,
+            description = "Clipboard manager"
+        ) { togglePanel(ActivePanel.CLIPBOARD) }
+
         emojiTopBtn = createToolbarIconBtn("😊") { togglePanel(ActivePanel.EMOJI) }
+
         atSymbolTopBtn = TextView(this).apply {
             text = "@"
             gravity = Gravity.CENTER
@@ -182,7 +184,19 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 handleTextInput("@")
             }
         }
-        themeTopBtn = createToolbarIconBtn("🎨") { togglePanel(ActivePanel.THEMES) }
+
+        capsLockTopBtn = TextView(this).apply {
+            text = "CAPS"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(32)
+            ).apply { marginEnd = dp(3) }
+            setOnClickListener { toggleAllCapsLock() }
+        }
 
         banglaVoiceBtn = createVoiceToolbarPill("🎤 বাংলা", 0xFF0B6E4F.toInt()) {
             onVoiceButtonTapped(VoiceMode.BANGLA_TRANSCRIBE)
@@ -195,11 +209,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             openAppDestination(MainActivity.DEST_SETTINGS)
         }
 
-        utilityIconsRow.addView(capsLockTopBtn)
+        utilityIconsRow.addView(toolsTopBtn)
         utilityIconsRow.addView(clipboardTopBtn)
         utilityIconsRow.addView(emojiTopBtn)
         utilityIconsRow.addView(atSymbolTopBtn)
-        utilityIconsRow.addView(themeTopBtn)
+        utilityIconsRow.addView(capsLockTopBtn)
         utilityIconsRow.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
@@ -312,7 +326,17 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         bodyContainer.addView(keyboardCanvasView)
         rootLayout.addView(bodyContainer)
 
-        // Ensure keyboard sits cleanly above the Android system navigation bar and display cutouts
+        // Dedicated bottom spacer sized strictly to system navigation bar inset
+        // so keyboard keys never overlap or get clipped behind gesture/3-button nav bars
+        navBarSpacer = View(this).apply {
+            setBackgroundColor(currentTheme.bgEnd.toInt())
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0
+            )
+        }
+        rootLayout.addView(navBarSpacer)
+
         window?.window?.let { imeWindow ->
             WindowCompat.setDecorFitsSystemWindows(imeWindow, false)
         }
@@ -320,7 +344,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             val navAndCutout = insets.getInsets(
                 WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            view.setPadding(navAndCutout.left, 0, navAndCutout.right, navAndCutout.bottom)
+            view.setPadding(navAndCutout.left, 0, navAndCutout.right, 0)
+            val spacerParams = navBarSpacer.layoutParams
+            if (spacerParams.height != navAndCutout.bottom) {
+                spacerParams.height = navAndCutout.bottom
+                navBarSpacer.layoutParams = spacerParams
+                navBarSpacer.requestLayout()
+            }
             insets
         }
         rootLayout.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
@@ -334,6 +364,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         applyThemeStyling()
         observeSharedState()
         return rootLayout
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        if (::rootLayout.isInitialized) {
+            ViewCompat.requestApplyInsets(rootLayout)
+        }
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -432,6 +469,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun applyThemeStyling() {
         rootLayout.setBackgroundColor(currentTheme.bgStart.toInt())
         topUtilityBar.setBackgroundColor(currentTheme.toolbarBg.toInt())
+        navBarSpacer.setBackgroundColor(currentTheme.bgEnd.toInt())
         inlineVoiceBar.background = rounded(
             currentTheme.keyBg.toInt(),
             10f,
@@ -441,6 +479,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         val iconBg = currentTheme.functionalKeyBg.toInt()
         val activeBg = currentTheme.accent.toInt()
+        val isToolsActive = activePanel == ActivePanel.TOOLS || activePanel == ActivePanel.THEMES
+        val isClipActive = activePanel == ActivePanel.CLIPBOARD
+
+        toolsTopBtn.background = rounded(if (isToolsActive) activeBg else iconBg, 9f)
+        toolsTopBtn.setColorFilter(if (isToolsActive) contrastText(activeBg) else currentTheme.keyText.toInt())
+
+        clipboardTopBtn.background = rounded(if (isClipActive) activeBg else iconBg, 9f)
+        clipboardTopBtn.setColorFilter(if (isClipActive) contrastText(activeBg) else currentTheme.keyText.toInt())
+
         val isCapsOn = currentSettings.allCapsLock || currentLayer == KeyboardLayer.CAPS_LOCK
         capsLockTopBtn.text = if (isCapsOn) "CAPS ON" else "CAPS"
         capsLockTopBtn.setTextColor(if (isCapsOn) contrastText(activeBg) else currentTheme.keyText.toInt())
@@ -452,8 +499,6 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         atSymbolTopBtn.setTextColor(currentTheme.keyText.toInt())
         atSymbolTopBtn.background = rounded(iconBg, 9f)
         emojiTopBtn.background = rounded(if (activePanel == ActivePanel.EMOJI) activeBg else iconBg, 9f)
-        clipboardTopBtn.background = rounded(if (activePanel == ActivePanel.CLIPBOARD) activeBg else iconBg, 9f)
-        themeTopBtn.background = rounded(if (activePanel == ActivePanel.THEMES) activeBg else iconBg, 9f)
         settingsTopBtn.background = rounded(iconBg, 9f)
 
         // Blend system navigation bar appearance cleanly with the active keyboard theme
@@ -933,6 +978,61 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 keyboardCanvasView.applyState(currentSettings, currentLayer)
             }
 
+            ActivePanel.TOOLS -> {
+                val oneHandedLabel = when (currentSettings.oneHandedMode) {
+                    OneHandedMode.OFF -> "One-Hand"
+                    OneHandedMode.LEFT -> "Left Hand"
+                    OneHandedMode.RIGHT -> "Right Hand"
+                }
+                val panel = KeyboardOverlayPanels.buildToolsPanel(
+                    context = this,
+                    theme = currentTheme,
+                    isCapsLockOn = currentSettings.allCapsLock || currentLayer == KeyboardLayer.CAPS_LOCK,
+                    isNumberRowOn = currentSettings.showNumberRow,
+                    oneHandedLabel = oneHandedLabel,
+                    activeLanguageBadge = currentSettings.activeLanguage.shortCode,
+                    onOpenThemes = { togglePanel(ActivePanel.THEMES) },
+                    onOpenSettings = { openAppDestination(MainActivity.DEST_SETTINGS) },
+                    onToggleCapsLock = {
+                        toggleAllCapsLock()
+                        renderActiveBodyPanel()
+                    },
+                    onCycleOneHanded = {
+                        val nextMode = when (currentSettings.oneHandedMode) {
+                            OneHandedMode.OFF -> OneHandedMode.RIGHT
+                            OneHandedMode.RIGHT -> OneHandedMode.LEFT
+                            OneHandedMode.LEFT -> OneHandedMode.OFF
+                        }
+                        container.keyboardPreferences.updateSettings { it.copy(oneHandedMode = nextMode) }
+                        currentSettings = currentSettings.copy(oneHandedMode = nextMode)
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        renderActiveBodyPanel()
+                    },
+                    onToggleNumberRow = {
+                        val nextNum = !currentSettings.showNumberRow
+                        container.keyboardPreferences.updateSettings { it.copy(showNumberRow = nextNum) }
+                        currentSettings = currentSettings.copy(showNumberRow = nextNum)
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        renderActiveBodyPanel()
+                    },
+                    onOpenEmoji = { togglePanel(ActivePanel.EMOJI) },
+                    onCycleLanguage = {
+                        commitComposingIfNeeded()
+                        val nextLang = container.keyboardPreferences.cycleNextLanguage(forward = true)
+                        currentSettings = currentSettings.copy(activeLanguage = nextLang)
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        renderActiveBodyPanel()
+                    },
+                    onOpenClipboard = { togglePanel(ActivePanel.CLIPBOARD) },
+                    onClose = {
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    }
+                )
+                bodyContainer.addView(panel)
+            }
+
             ActivePanel.CLIPBOARD -> {
                 val panel = KeyboardOverlayPanels.buildClipboardPanel(
                     context = this,
@@ -1035,6 +1135,27 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     // -------------------------------------------------------------------------
     // UI Helpers
     // -------------------------------------------------------------------------
+
+    private fun createToolbarDrawableBtn(
+        resId: Int,
+        description: String,
+        onClick: () -> Unit
+    ): ImageView {
+        return ImageView(this).apply {
+            setImageResource(resId)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = description
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(32),
+                dp(32)
+            ).apply { marginEnd = dp(3) }
+            setOnClickListener {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                onClick()
+            }
+        }
+    }
 
     private fun createToolbarIconBtn(icon: String, onClick: () -> Unit): TextView {
         return TextView(this).apply {
