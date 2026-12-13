@@ -134,13 +134,13 @@ data class KeyboardSettings(
     val spacebarCursorControl: Boolean = true,
     // Layout, Resize & Reposition
     val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.NORMAL,
-    val customRowHeightDp: Int = 0, // 0 = follow heightPreset; otherwise 34..72 dp
-    val customWidthFraction: Float = 1.0f, // 0.68f..1.0f (1.0f = full screen width)
+    val customRowHeightDp: Int = DEFAULT_ROW_HEIGHT_DP, // 0 = follow heightPreset; otherwise 34..72 dp
+    val customWidthFraction: Float = DEFAULT_WIDTH_FRACTION, // 0.68f..1.0f (1.0f = full screen width)
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
-    val isFloatingMode: Boolean = false,
-    val floatingWidthFraction: Float = 1.0f, // legacy mirror kept for backward compatibility
-    val floatingOffsetXDp: Int = 0, // horizontal offset from screen center in dp
-    val floatingBottomLiftDp: Int = 0, // vertical lift above nav bar in dp (0..280)
+    val isFloatingMode: Boolean = true,
+    val floatingWidthFraction: Float = DEFAULT_WIDTH_FRACTION, // legacy mirror kept for backward compatibility
+    val floatingOffsetXDp: Int = DEFAULT_OFFSET_X_DP, // horizontal offset from screen center in dp
+    val floatingBottomLiftDp: Int = DEFAULT_BOTTOM_LIFT_DP, // vertical lift above nav bar in dp (0..480)
     // Languages & Design
     val enabledLanguages: List<KeyboardLanguageId> = KeyboardLanguageId.defaultEnabled,
     val activeLanguage: KeyboardLanguageId = KeyboardLanguageId.EN_QWERTY,
@@ -148,16 +148,35 @@ data class KeyboardSettings(
     val keyDesign: KeyDesignConfig = KeyDesignConfig()
 ) {
     val effectiveRowHeightDp: Int
-        get() = if (customRowHeightDp in 34..72) customRowHeightDp else heightPreset.rowHeightDp
+        get() = if (customRowHeightDp in MIN_ROW_HEIGHT_DP..MAX_ROW_HEIGHT_DP) {
+            customRowHeightDp
+        } else {
+            heightPreset.rowHeightDp
+        }
 
     val effectiveWidthFraction: Float
-        get() = customWidthFraction.coerceIn(0.68f, 1.0f)
+        get() = customWidthFraction.coerceIn(MIN_WIDTH_FRACTION, 1.0f)
 
     val hasCustomPlacement: Boolean
         get() = effectiveWidthFraction < 0.995f || floatingBottomLiftDp > 0 || floatingOffsetXDp != 0 || isFloatingMode
 
     val hasCustomResizeOrMove: Boolean
-        get() = hasCustomPlacement || customRowHeightDp in 34..72
+        get() = effectiveWidthFraction < 0.995f ||
+            floatingBottomLiftDp != DEFAULT_BOTTOM_LIFT_DP ||
+            floatingOffsetXDp != DEFAULT_OFFSET_X_DP ||
+            effectiveRowHeightDp != DEFAULT_ROW_HEIGHT_DP ||
+            oneHandedMode != OneHandedMode.OFF
+
+    companion object {
+        const val MIN_ROW_HEIGHT_DP = 34
+        const val MAX_ROW_HEIGHT_DP = 72
+        const val DEFAULT_ROW_HEIGHT_DP = 50
+        const val MIN_WIDTH_FRACTION = 0.68f
+        const val DEFAULT_WIDTH_FRACTION = 1.0f
+        const val DEFAULT_OFFSET_X_DP = 0
+        const val DEFAULT_BOTTOM_LIFT_DP = 82
+        const val MAX_BOTTOM_LIFT_DP = 480
+    }
 }
 
 data class ClipboardItem(

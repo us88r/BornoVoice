@@ -306,4 +306,53 @@ class CoreVoicePipelineTest {
         assertEquals(original.recentEmojis, restored.recentEmojis)
         assertEquals(original.skinTone, restored.skinTone)
     }
+
+    @Test
+    fun defaultKeyboardSettingsMatchExactFreshInstallSpec() {
+        val defaults = KeyboardSettings()
+        assertTrue(defaults.showNumberRow)
+        assertTrue(defaults.showCommaKey)
+        assertTrue(defaults.showPeriodKey)
+        assertTrue(defaults.longPressForSymbols)
+        assertTrue(defaults.showSuggestionStrip)
+        assertFalse(defaults.keypressSoundEnabled)
+        assertEquals(0.5f, defaults.keypressSoundVolume, 0.0001f)
+        assertTrue(defaults.hapticEnabled)
+        assertEquals(0.6f, defaults.hapticIntensity, 0.0001f)
+        assertTrue(defaults.keyPopupEnabled)
+        assertFalse(defaults.allCapsLock)
+        assertTrue(defaults.autoCapitalization)
+        assertTrue(defaults.doubleSpacePeriod)
+        assertEquals(280, defaults.longPressDelayMs)
+        assertTrue(defaults.swipeDeleteEnabled)
+        assertTrue(defaults.spacebarCursorControl)
+        assertEquals("NORMAL", defaults.heightPreset.name)
+        assertEquals(50, defaults.customRowHeightDp)
+        assertEquals(1.0f, defaults.customWidthFraction, 0.0001f)
+        assertEquals(OneHandedMode.OFF, defaults.oneHandedMode)
+        assertTrue(defaults.isFloatingMode)
+        assertEquals(1.0f, defaults.floatingWidthFraction, 0.0001f)
+        assertEquals(0, defaults.floatingOffsetXDp)
+        assertEquals(82, defaults.floatingBottomLiftDp)
+        assertEquals(
+            listOf(
+                KeyboardLanguageId.EN_QWERTY,
+                KeyboardLanguageId.BN_AVRO,
+                KeyboardLanguageId.BN_PROBHAT,
+                KeyboardLanguageId.HI_PHONETIC,
+                KeyboardLanguageId.ARABIC
+            ),
+            defaults.enabledLanguages
+        )
+        assertEquals(KeyboardLanguageId.EN_QWERTY, defaults.activeLanguage)
+        assertEquals("solid_amoled_black", defaults.selectedThemeId)
+        assertTrue(defaults.keyDesign.showKeyBorders)
+        assertEquals("ROUNDED", defaults.keyDesign.cornerStyle.name)
+        assertEquals(8.0f, defaults.keyDesign.cornerRadiusDp, 0.0001f)
+        assertTrue(defaults.keyDesign.showKeyShadow)
+        assertEquals(0.0f, defaults.keyDesign.backgroundBlurRadius, 0.0001f)
+        assertEquals(0.45f, defaults.keyDesign.backgroundDimOpacity, 0.0001f)
+        assertTrue(defaults.hasCustomPlacement)
+        assertFalse(defaults.hasCustomResizeOrMove)
+    }
 }

@@ -108,13 +108,13 @@ class KeyboardPreferencesRepository(context: Context) {
         updateSettings {
             it.copy(
                 heightPreset = KeyboardHeightPreset.NORMAL,
-                customRowHeightDp = 0,
-                customWidthFraction = 1.0f,
+                customRowHeightDp = KeyboardSettings.DEFAULT_ROW_HEIGHT_DP,
+                customWidthFraction = KeyboardSettings.DEFAULT_WIDTH_FRACTION,
                 oneHandedMode = OneHandedMode.OFF,
-                isFloatingMode = false,
-                floatingWidthFraction = 1.0f,
-                floatingOffsetXDp = 0,
-                floatingBottomLiftDp = 0
+                isFloatingMode = true,
+                floatingWidthFraction = KeyboardSettings.DEFAULT_WIDTH_FRACTION,
+                floatingOffsetXDp = KeyboardSettings.DEFAULT_OFFSET_X_DP,
+                floatingBottomLiftDp = KeyboardSettings.DEFAULT_BOTTOM_LIFT_DP
             )
         }
     }
@@ -280,19 +280,27 @@ class KeyboardPreferencesRepository(context: Context) {
         val cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null))
         val cornerRadiusDp = prefs.getFloat(K_CORNER_RADIUS_DP, cornerStyle.radiusDp).coerceIn(0f, 20f)
 
-        val rawCustomHeight = prefs.getInt(K_CUSTOM_ROW_HEIGHT, 0)
-        val safeCustomHeight = if (rawCustomHeight in 34..72) rawCustomHeight else 0
-        val legacyFloating = prefs.getBoolean(K_IS_FLOATING, false)
-        val legacyFloatWidth = prefs.getFloat(K_FLOATING_WIDTH, 1.0f).coerceIn(0.68f, 1.0f)
+        val rawCustomHeight = prefs.getInt(K_CUSTOM_ROW_HEIGHT, KeyboardSettings.DEFAULT_ROW_HEIGHT_DP)
+        val safeCustomHeight = if (rawCustomHeight in KeyboardSettings.MIN_ROW_HEIGHT_DP..KeyboardSettings.MAX_ROW_HEIGHT_DP) {
+            rawCustomHeight
+        } else {
+            0
+        }
+        val savedFloating = prefs.getBoolean(K_IS_FLOATING, true)
+        val legacyFloatWidth = prefs.getFloat(K_FLOATING_WIDTH, KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+            .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
         val customWidth = if (prefs.contains(K_CUSTOM_WIDTH_FRACTION)) {
-            prefs.getFloat(K_CUSTOM_WIDTH_FRACTION, 1.0f).coerceIn(0.68f, 1.0f)
-        } else if (legacyFloating) {
+            prefs.getFloat(K_CUSTOM_WIDTH_FRACTION, KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
+        } else if (savedFloating) {
             legacyFloatWidth
         } else {
-            1.0f
+            KeyboardSettings.DEFAULT_WIDTH_FRACTION
         }
-        val offsetXDp = prefs.getInt(K_FLOATING_OFFSET_X, 0).coerceIn(-240, 240)
-        val bottomLiftDp = prefs.getInt(K_FLOATING_BOTTOM_LIFT, 0).coerceIn(0, 280)
+        val offsetXDp = prefs.getInt(K_FLOATING_OFFSET_X, KeyboardSettings.DEFAULT_OFFSET_X_DP)
+            .coerceIn(-240, 240)
+        val bottomLiftDp = prefs.getInt(K_FLOATING_BOTTOM_LIFT, KeyboardSettings.DEFAULT_BOTTOM_LIFT_DP)
+            .coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
 
         return KeyboardSettings(
             showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
@@ -315,7 +323,7 @@ class KeyboardPreferencesRepository(context: Context) {
             customRowHeightDp = safeCustomHeight,
             customWidthFraction = customWidth,
             oneHandedMode = OneHandedMode.fromNameOrDefault(prefs.getString(K_ONE_HANDED, null)),
-            isFloatingMode = legacyFloating || customWidth < 0.995f || bottomLiftDp > 0 || offsetXDp != 0,
+            isFloatingMode = customWidth < 0.995f || bottomLiftDp > 0 || offsetXDp != 0 || savedFloating,
             floatingWidthFraction = customWidth,
             floatingOffsetXDp = offsetXDp,
             floatingBottomLiftDp = bottomLiftDp,

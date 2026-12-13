@@ -123,18 +123,39 @@ class KeyboardResizeOverlayView(
         invalidate()
     }
 
+    /**
+     * Critical for FrameLayout(WRAP_CONTENT) inside InputMethodService:
+     * Never claim AT_MOST (which would expand to the entire screen height).
+     * Return 0 on pass 1 so FrameLayout measures keyboardCardContainer first,
+     * then receive EXACTLY(keyboardWidth, keyboardHeight) on pass 2 so this
+     * overlay wraps strictly around the keyboard (toolbar + suggestion strip + keys).
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val measuredW = if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.EXACTLY) {
+            MeasureSpec.getSize(widthMeasureSpec)
+        } else {
+            suggestedMinimumWidth
+        }
+        val measuredH = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            MeasureSpec.getSize(heightMeasureSpec)
+        } else {
+            suggestedMinimumHeight
+        }
+        setMeasuredDimension(measuredW, measuredH)
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val inset = dp(8f)
+        val inset = dp(2f)
         frameRect.set(inset, inset, w - inset, h - inset)
         val cornerRadius = dp(14f)
 
-        // 1. Dimmed scrim + translucent blue/accent fill covering entire keyboard
-        scrimPaint.color = 0x680C1524
+        // 1. Dimmed scrim + translucent blue/accent fill tightly covering ONLY the keyboard
+        scrimPaint.color = 0x6A0C1524
         canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, scrimPaint)
 
         tintPaint.color = Color.argb(
@@ -145,21 +166,27 @@ class KeyboardResizeOverlayView(
         )
         canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, tintPaint)
 
-        // 2. Crisp bounding box stroke
+        // 2. Crisp bounding box stroke strictly hugging the keyboard perimeter
         borderPaint.color = accentColor
         borderPaint.strokeWidth = dp(2.5f)
         canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, borderPaint)
 
-        // 3. Circular drag handles on all 4 edges + 4 corners
-        drawDragHandle(canvas, frameRect.centerX(), frameRect.top, activeDrag == DragTarget.EDGE_TOP)
-        drawDragHandle(canvas, frameRect.centerX(), frameRect.bottom, activeDrag == DragTarget.EDGE_BOTTOM)
-        drawDragHandle(canvas, frameRect.left, frameRect.centerY(), activeDrag == DragTarget.EDGE_LEFT)
-        drawDragHandle(canvas, frameRect.right, frameRect.centerY(), activeDrag == DragTarget.EDGE_RIGHT)
+        // 3. Circular drag handles on all 4 edges + 4 corners (flush inside perimeter so never clipped)
+        val hp = dp(7.5f)
+        val leftX = frameRect.left + hp
+        val rightX = frameRect.right - hp
+        val topY = frameRect.top + hp
+        val bottomY = frameRect.bottom - hp
 
-        drawDragHandle(canvas, frameRect.left, frameRect.top, activeDrag == DragTarget.CORNER_TOP_LEFT)
-        drawDragHandle(canvas, frameRect.right, frameRect.top, activeDrag == DragTarget.CORNER_TOP_RIGHT)
-        drawDragHandle(canvas, frameRect.left, frameRect.bottom, activeDrag == DragTarget.CORNER_BOTTOM_LEFT)
-        drawDragHandle(canvas, frameRect.right, frameRect.bottom, activeDrag == DragTarget.CORNER_BOTTOM_RIGHT)
+        drawDragHandle(canvas, frameRect.centerX(), topY, activeDrag == DragTarget.EDGE_TOP)
+        drawDragHandle(canvas, frameRect.centerX(), bottomY, activeDrag == DragTarget.EDGE_BOTTOM)
+        drawDragHandle(canvas, leftX, frameRect.centerY(), activeDrag == DragTarget.EDGE_LEFT)
+        drawDragHandle(canvas, rightX, frameRect.centerY(), activeDrag == DragTarget.EDGE_RIGHT)
+
+        drawDragHandle(canvas, leftX, topY, activeDrag == DragTarget.CORNER_TOP_LEFT)
+        drawDragHandle(canvas, rightX, topY, activeDrag == DragTarget.CORNER_TOP_RIGHT)
+        drawDragHandle(canvas, leftX, bottomY, activeDrag == DragTarget.CORNER_BOTTOM_LEFT)
+        drawDragHandle(canvas, rightX, bottomY, activeDrag == DragTarget.CORNER_BOTTOM_RIGHT)
 
         // 4. Floating centered horizontal pill bar (Reset | 4-way Move Handle | Done)
         drawCenterPillBar(canvas)
@@ -174,14 +201,14 @@ class KeyboardResizeOverlayView(
     }
 
     private fun drawDragHandle(canvas: Canvas, cx: Float, cy: Float, isActive: Boolean) {
-        val radius = dp(if (isActive) 10.5f else 8f)
-        canvas.drawCircle(cx, cy + dp(1.5f), radius + dp(1f), handleShadowPaint)
+        val radius = dp(if (isActive) 8.5f else 6.8f)
+        canvas.drawCircle(cx, cy + dp(1.2f), radius + dp(0.8f), handleShadowPaint)
 
         handleFillPaint.color = if (isActive) accentColor else Color.WHITE
         canvas.drawCircle(cx, cy, radius, handleFillPaint)
 
         handleStrokePaint.color = if (isActive) Color.WHITE else accentColor
-        handleStrokePaint.strokeWidth = dp(2.5f)
+        handleStrokePaint.strokeWidth = dp(2.2f)
         canvas.drawCircle(cx, cy, radius, handleStrokePaint)
     }
 
@@ -463,10 +490,16 @@ class KeyboardResizeOverlayView(
 
         // Vertical resize
         if (dragsTop) {
-            // Dragging top edge UP (-dyDp) grows height while bottom stays anchored
-            nextRowH = (snap.rowHeightDp - (dyDp / rows).roundToInt()).coerceIn(34, 72)
+            // Dragging top edge UP (-dyDp) grows height while bottom stays anchored;
+            // if keyboard is near the top limit, yield bottomLiftDp smoothly so it never gets stuck off-screen
+            val proposedRowH = (snap.rowHeightDp - (dyDp / rows).roundToInt()).coerceIn(34, 72)
+            val heightGrowthDp = ((proposedRowH - snap.rowHeightDp) * rows).roundToInt()
+            nextRowH = proposedRowH
+            val maxSafeLiftAfterGrow = (snap.maxBottomLiftDp - heightGrowthDp.coerceAtLeast(0)).coerceAtLeast(0)
+            nextLiftDp = snap.bottomLiftDp.coerceAtMost(maxSafeLiftAfterGrow)
         } else if (dragsBottom) {
-            // Dragging bottom edge DOWN (+dyDp) grows height & lowers bottom lift so top edge stays anchored
+            // Dragging bottom edge DOWN (+dyDp) grows height & lowers bottom lift so top edge stays anchored;
+            // dragging bottom edge UP (-dyDp) shrinks height & lifts bottom edge upward
             val proposedRowH = (snap.rowHeightDp + (dyDp / rows).roundToInt()).coerceIn(34, 72)
             val actualHeightDeltaDp = ((proposedRowH - snap.rowHeightDp) * rows).roundToInt()
             nextRowH = proposedRowH
@@ -489,39 +522,44 @@ class KeyboardResizeOverlayView(
         if (moveHandleRect.contains(x, y)) return DragTarget.MOVE
 
         val hitR = dp(28f)
+        val hp = dp(7.5f)
+        val leftX = frameRect.left + hp
+        val rightX = frameRect.right - hp
+        val topY = frameRect.top + hp
+        val bottomY = frameRect.bottom - hp
 
         // 2. Corner circular handles
-        if (hypot(x - frameRect.left, y - frameRect.top) <= hitR) return DragTarget.CORNER_TOP_LEFT
-        if (hypot(x - frameRect.right, y - frameRect.top) <= hitR) return DragTarget.CORNER_TOP_RIGHT
-        if (hypot(x - frameRect.left, y - frameRect.bottom) <= hitR) return DragTarget.CORNER_BOTTOM_LEFT
-        if (hypot(x - frameRect.right, y - frameRect.bottom) <= hitR) return DragTarget.CORNER_BOTTOM_RIGHT
+        if (hypot(x - leftX, y - topY) <= hitR) return DragTarget.CORNER_TOP_LEFT
+        if (hypot(x - rightX, y - topY) <= hitR) return DragTarget.CORNER_TOP_RIGHT
+        if (hypot(x - leftX, y - bottomY) <= hitR) return DragTarget.CORNER_BOTTOM_LEFT
+        if (hypot(x - rightX, y - bottomY) <= hitR) return DragTarget.CORNER_BOTTOM_RIGHT
 
-        // 3. Edge circular handles & full edge strips
-        val edgeSlop = dp(24f)
-        if (hypot(x - frameRect.centerX(), y - frameRect.top) <= hitR || y <= frameRect.top + edgeSlop) {
+        // 3. Edge circular handles & edge strips
+        val edgeSlop = dp(22f)
+        if (hypot(x - frameRect.centerX(), y - topY) <= hitR || y <= frameRect.top + edgeSlop) {
             return DragTarget.EDGE_TOP
         }
-        if (hypot(x - frameRect.centerX(), y - frameRect.bottom) <= hitR || y >= frameRect.bottom - edgeSlop) {
+        if (hypot(x - frameRect.centerX(), y - bottomY) <= hitR || y >= frameRect.bottom - edgeSlop) {
             return DragTarget.EDGE_BOTTOM
         }
-        if (hypot(x - frameRect.left, y - frameRect.centerY()) <= hitR || x <= frameRect.left + edgeSlop) {
+        if (hypot(x - leftX, y - frameRect.centerY()) <= hitR || x <= frameRect.left + edgeSlop) {
             return DragTarget.EDGE_LEFT
         }
-        if (hypot(x - frameRect.right, y - frameRect.centerY()) <= hitR || x >= frameRect.right - edgeSlop) {
+        if (hypot(x - rightX, y - frameRect.centerY()) <= hitR || x >= frameRect.right - edgeSlop) {
             return DragTarget.EDGE_RIGHT
         }
 
-        // 4. Dragging anywhere else inside the dimmed overlay moves the keyboard freely
+        // 4. Dragging anywhere else inside the dimmed keyboard overlay moves the keyboard freely
         return DragTarget.MOVE
     }
 
     private fun formatBadge(widthFrac: Float, rowHeightDp: Int, bottomLiftDp: Int): String {
         val wPct = (widthFrac * 100f).roundToInt()
-        val hPct = ((rowHeightDp / 48f) * 100f).roundToInt()
+        val hPct = ((rowHeightDp / 50f) * 100f).roundToInt()
         return if (bottomLiftDp > 0) {
             "W $wPct% · H $hPct% · ↑${bottomLiftDp}dp"
         } else {
-            "W $wPct% · H $hPct%"
+            "W $wPct% · H $hPct% · Docked"
         }
     }
 

@@ -138,20 +138,24 @@ object KeyboardBackupCodec {
             swipeDeleteEnabled = settingsMap.boolOr("swipeDeleteEnabled", true),
             spacebarCursorControl = settingsMap.boolOr("spacebarCursorControl", true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(settingsMap["heightPreset"] as? String),
-            customRowHeightDp = settingsMap.intOr("customRowHeightDp", 0).let {
-                if (it == 0) 0 else it.coerceIn(34, 72)
+            customRowHeightDp = settingsMap.intOr("customRowHeightDp", KeyboardSettings.DEFAULT_ROW_HEIGHT_DP).let {
+                if (it == 0) 0 else it.coerceIn(KeyboardSettings.MIN_ROW_HEIGHT_DP, KeyboardSettings.MAX_ROW_HEIGHT_DP)
             },
             customWidthFraction = run {
                 val explicit = (settingsMap["customWidthFraction"] as? Number)?.toFloat()
-                val legacyFloat = settingsMap.boolOr("isFloatingMode", false)
-                val legacyW = settingsMap.floatOr("floatingWidthFraction", 1.0f)
-                (explicit ?: if (legacyFloat) legacyW else 1.0f).coerceIn(0.68f, 1.0f)
+                val legacyFloat = settingsMap.boolOr("isFloatingMode", true)
+                val legacyW = settingsMap.floatOr("floatingWidthFraction", KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                (explicit ?: if (legacyFloat) legacyW else KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                    .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
             },
             oneHandedMode = OneHandedMode.fromNameOrDefault(settingsMap["oneHandedMode"] as? String),
-            isFloatingMode = settingsMap.boolOr("isFloatingMode", false),
-            floatingWidthFraction = settingsMap.floatOr("floatingWidthFraction", 1.0f).coerceIn(0.68f, 1.0f),
-            floatingOffsetXDp = settingsMap.intOr("floatingOffsetXDp", 0).coerceIn(-240, 240),
-            floatingBottomLiftDp = settingsMap.intOr("floatingBottomLiftDp", 0).coerceIn(0, 280),
+            isFloatingMode = settingsMap.boolOr("isFloatingMode", true),
+            floatingWidthFraction = settingsMap.floatOr("floatingWidthFraction", KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f),
+            floatingOffsetXDp = settingsMap.intOr("floatingOffsetXDp", KeyboardSettings.DEFAULT_OFFSET_X_DP)
+                .coerceIn(-240, 240),
+            floatingBottomLiftDp = settingsMap.intOr("floatingBottomLiftDp", KeyboardSettings.DEFAULT_BOTTOM_LIFT_DP)
+                .coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP),
             enabledLanguages = enabledLangs,
             activeLanguage = activeLang,
             selectedThemeId = (settingsMap["selectedThemeId"] as? String)
