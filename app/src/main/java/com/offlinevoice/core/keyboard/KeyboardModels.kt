@@ -132,14 +132,15 @@ data class KeyboardSettings(
     val longPressDelayMs: Int = 280, // 150..500ms
     val swipeDeleteEnabled: Boolean = true,
     val spacebarCursorControl: Boolean = true,
-    // Layout, Resize & Floating Position
+    // Layout, Resize & Reposition
     val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.NORMAL,
-    val customRowHeightDp: Int = 0, // 0 = follow heightPreset; otherwise 36..68 dp
+    val customRowHeightDp: Int = 0, // 0 = follow heightPreset; otherwise 34..72 dp
+    val customWidthFraction: Float = 1.0f, // 0.68f..1.0f (1.0f = full screen width)
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
     val isFloatingMode: Boolean = false,
-    val floatingWidthFraction: Float = 0.86f, // 0.72f..1.0f
-    val floatingOffsetXDp: Int = 0, // horizontal offset from center in dp
-    val floatingBottomLiftDp: Int = 0, // vertical lift above nav bar in dp (0..240)
+    val floatingWidthFraction: Float = 1.0f, // legacy mirror kept for backward compatibility
+    val floatingOffsetXDp: Int = 0, // horizontal offset from screen center in dp
+    val floatingBottomLiftDp: Int = 0, // vertical lift above nav bar in dp (0..280)
     // Languages & Design
     val enabledLanguages: List<KeyboardLanguageId> = KeyboardLanguageId.defaultEnabled,
     val activeLanguage: KeyboardLanguageId = KeyboardLanguageId.EN_QWERTY,
@@ -147,7 +148,16 @@ data class KeyboardSettings(
     val keyDesign: KeyDesignConfig = KeyDesignConfig()
 ) {
     val effectiveRowHeightDp: Int
-        get() = if (customRowHeightDp in 36..68) customRowHeightDp else heightPreset.rowHeightDp
+        get() = if (customRowHeightDp in 34..72) customRowHeightDp else heightPreset.rowHeightDp
+
+    val effectiveWidthFraction: Float
+        get() = customWidthFraction.coerceIn(0.68f, 1.0f)
+
+    val hasCustomPlacement: Boolean
+        get() = effectiveWidthFraction < 0.995f || floatingBottomLiftDp > 0 || floatingOffsetXDp != 0 || isFloatingMode
+
+    val hasCustomResizeOrMove: Boolean
+        get() = hasCustomPlacement || customRowHeightDp in 34..72
 }
 
 data class ClipboardItem(

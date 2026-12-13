@@ -522,6 +522,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             it.copy(
                 oneHandedMode = mode,
                 isFloatingMode = false,
+                customWidthFraction = 1.0f,
+                floatingWidthFraction = 1.0f,
                 floatingOffsetXDp = 0,
                 floatingBottomLiftDp = 0
             )

@@ -50,6 +50,7 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_SPACE_CURSOR = "spacebar_cursor_control"
         private const val K_HEIGHT_PRESET = "height_preset"
         private const val K_CUSTOM_ROW_HEIGHT = "custom_row_height_dp"
+        private const val K_CUSTOM_WIDTH_FRACTION = "custom_width_fraction"
         private const val K_ONE_HANDED = "one_handed_mode"
         private const val K_IS_FLOATING = "is_floating_mode"
         private const val K_FLOATING_WIDTH = "floating_width_fraction"
@@ -108,9 +109,10 @@ class KeyboardPreferencesRepository(context: Context) {
             it.copy(
                 heightPreset = KeyboardHeightPreset.NORMAL,
                 customRowHeightDp = 0,
+                customWidthFraction = 1.0f,
                 oneHandedMode = OneHandedMode.OFF,
                 isFloatingMode = false,
-                floatingWidthFraction = 0.86f,
+                floatingWidthFraction = 1.0f,
                 floatingOffsetXDp = 0,
                 floatingBottomLiftDp = 0
             )
@@ -279,7 +281,18 @@ class KeyboardPreferencesRepository(context: Context) {
         val cornerRadiusDp = prefs.getFloat(K_CORNER_RADIUS_DP, cornerStyle.radiusDp).coerceIn(0f, 20f)
 
         val rawCustomHeight = prefs.getInt(K_CUSTOM_ROW_HEIGHT, 0)
-        val safeCustomHeight = if (rawCustomHeight in 36..68) rawCustomHeight else 0
+        val safeCustomHeight = if (rawCustomHeight in 34..72) rawCustomHeight else 0
+        val legacyFloating = prefs.getBoolean(K_IS_FLOATING, false)
+        val legacyFloatWidth = prefs.getFloat(K_FLOATING_WIDTH, 1.0f).coerceIn(0.68f, 1.0f)
+        val customWidth = if (prefs.contains(K_CUSTOM_WIDTH_FRACTION)) {
+            prefs.getFloat(K_CUSTOM_WIDTH_FRACTION, 1.0f).coerceIn(0.68f, 1.0f)
+        } else if (legacyFloating) {
+            legacyFloatWidth
+        } else {
+            1.0f
+        }
+        val offsetXDp = prefs.getInt(K_FLOATING_OFFSET_X, 0).coerceIn(-240, 240)
+        val bottomLiftDp = prefs.getInt(K_FLOATING_BOTTOM_LIFT, 0).coerceIn(0, 280)
 
         return KeyboardSettings(
             showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
@@ -300,11 +313,12 @@ class KeyboardPreferencesRepository(context: Context) {
             spacebarCursorControl = prefs.getBoolean(K_SPACE_CURSOR, true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(prefs.getString(K_HEIGHT_PRESET, null)),
             customRowHeightDp = safeCustomHeight,
+            customWidthFraction = customWidth,
             oneHandedMode = OneHandedMode.fromNameOrDefault(prefs.getString(K_ONE_HANDED, null)),
-            isFloatingMode = prefs.getBoolean(K_IS_FLOATING, false),
-            floatingWidthFraction = prefs.getFloat(K_FLOATING_WIDTH, 0.86f).coerceIn(0.72f, 1.0f),
-            floatingOffsetXDp = prefs.getInt(K_FLOATING_OFFSET_X, 0).coerceIn(-200, 200),
-            floatingBottomLiftDp = prefs.getInt(K_FLOATING_BOTTOM_LIFT, 0).coerceIn(0, 240),
+            isFloatingMode = legacyFloating || customWidth < 0.995f || bottomLiftDp > 0 || offsetXDp != 0,
+            floatingWidthFraction = customWidth,
+            floatingOffsetXDp = offsetXDp,
+            floatingBottomLiftDp = bottomLiftDp,
             enabledLanguages = enabledLangs,
             activeLanguage = activeLang,
             selectedThemeId = prefs.getString(K_THEME_ID, "solid_amoled_black") ?: "solid_amoled_black",
@@ -321,6 +335,8 @@ class KeyboardPreferencesRepository(context: Context) {
     }
 
     private fun writeSettings(s: KeyboardSettings) {
+        val widthFrac = s.effectiveWidthFraction
+        val elevatedOrShifted = widthFrac < 0.995f || s.floatingBottomLiftDp > 0 || s.floatingOffsetXDp != 0 || s.isFloatingMode
         prefs.edit()
             .putBoolean(K_SHOW_NUMBER_ROW, s.showNumberRow)
             .putBoolean(K_SHOW_COMMA_KEY, s.showCommaKey)
@@ -340,9 +356,10 @@ class KeyboardPreferencesRepository(context: Context) {
             .putBoolean(K_SPACE_CURSOR, s.spacebarCursorControl)
             .putString(K_HEIGHT_PRESET, s.heightPreset.name)
             .putInt(K_CUSTOM_ROW_HEIGHT, s.customRowHeightDp)
+            .putFloat(K_CUSTOM_WIDTH_FRACTION, widthFrac)
             .putString(K_ONE_HANDED, s.oneHandedMode.name)
-            .putBoolean(K_IS_FLOATING, s.isFloatingMode)
-            .putFloat(K_FLOATING_WIDTH, s.floatingWidthFraction)
+            .putBoolean(K_IS_FLOATING, elevatedOrShifted)
+            .putFloat(K_FLOATING_WIDTH, widthFrac)
             .putInt(K_FLOATING_OFFSET_X, s.floatingOffsetXDp)
             .putInt(K_FLOATING_BOTTOM_LIFT, s.floatingBottomLiftDp)
             .putString(K_ENABLED_LANGS, s.enabledLanguages.joinToString(",") { it.name })

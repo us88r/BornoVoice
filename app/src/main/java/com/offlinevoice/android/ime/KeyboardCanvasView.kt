@@ -152,12 +152,15 @@ class KeyboardCanvasView(
         rebuildRows()
     }
 
+    fun currentRowCount(): Int = rows.size.coerceAtLeast(4)
+
     fun applyState(newSettings: KeyboardSettings, newLayer: KeyboardLayer) {
         val oldRowCount = rows.size
         val heightChanged = settings.effectiveRowHeightDp != newSettings.effectiveRowHeightDp ||
             settings.showNumberRow != newSettings.showNumberRow ||
             settings.isFloatingMode != newSettings.isFloatingMode ||
-            settings.floatingWidthFraction != newSettings.floatingWidthFraction
+            settings.effectiveWidthFraction != newSettings.effectiveWidthFraction ||
+            settings.hasCustomPlacement != newSettings.hasCustomPlacement
         val bgChanged = settings.keyDesign.customBackgroundPath != newSettings.keyDesign.customBackgroundPath ||
             settings.keyDesign.backgroundBlurRadius != newSettings.keyDesign.backgroundBlurRadius
 
@@ -172,6 +175,7 @@ class KeyboardCanvasView(
 
         if (heightChanged || rows.size != oldRowCount) {
             requestLayout()
+            computeKeyBounds(width, height)
         } else {
             computeKeyBounds(width, height)
         }
@@ -225,15 +229,18 @@ class KeyboardCanvasView(
         keyBounds.clear()
         if (totalW <= 0 || totalH <= 0 || rows.isEmpty()) return
 
-        val sideMargin = dp(4f)
-        val topPad = dp(6f)
-        val bottomPad = dp(6f)
-        val gapX = dp(4.5f)
-        val gapY = dp(6f)
+        val widthScale = (totalW / dp(360f)).coerceIn(0.68f, 1.15f)
+        val heightScale = (settings.effectiveRowHeightDp / 48f).coerceIn(0.72f, 1.28f)
+
+        val sideMargin = dp(4f * widthScale)
+        val topPad = dp(6f * heightScale)
+        val bottomPad = dp(6f * heightScale)
+        val gapX = dp(4.5f * widthScale)
+        val gapY = dp(6f * heightScale)
 
         val usableTotalW = totalW - sideMargin * 2f
-        val oneHandFrac = settings.floatingWidthFraction.coerceIn(0.75f, 0.92f)
-        val (contentLeft, contentWidth) = if (settings.isFloatingMode) {
+        val oneHandFrac = settings.effectiveWidthFraction.coerceIn(0.75f, 0.92f)
+        val (contentLeft, contentWidth) = if (settings.hasCustomPlacement) {
             Pair(sideMargin, usableTotalW)
         } else {
             when (settings.oneHandedMode) {
@@ -354,8 +361,12 @@ class KeyboardCanvasView(
 
     private fun drawKeys(canvas: Canvas) {
         val design = settings.keyDesign
-        val baseRadius = dp(design.cornerRadiusDp)
-        val shadowOffset = dp(2f)
+        val widthScale = (width / dp(360f)).coerceIn(0.68f, 1.15f)
+        val heightScale = (settings.effectiveRowHeightDp / 48f).coerceIn(0.72f, 1.28f)
+        val textScale = minOf(widthScale, heightScale)
+
+        val baseRadius = dp(design.cornerRadiusDp * textScale.coerceAtMost(1.05f))
+        val shadowOffset = dp(2f * heightScale.coerceAtMost(1.1f))
         val borderWidth = dp(
             if (theme.surfaceStyle == ThemeSurfaceStyle.RGB_GLOW ||
                 theme.surfaceStyle == ThemeSurfaceStyle.RGB_ANIMATED
@@ -425,7 +436,11 @@ class KeyboardCanvasView(
             }
 
             if (spec.action is KeyAction.Backspace && backspaceDrawable != null) {
-                val iconSize = minOf(dp(22f), rect.height() * 0.56f, rect.width() * 0.56f).toInt()
+                val iconSize = minOf(
+                    dp(22f * textScale),
+                    rect.height() * 0.56f,
+                    rect.width() * 0.56f
+                ).toInt().coerceAtLeast(dp(12f).toInt())
                 val left = (rect.centerX() - iconSize / 2f).toInt()
                 val top = (rect.centerY() - iconSize / 2f).toInt()
                 DrawableCompat.setTint(backspaceDrawable, textColor)
@@ -433,30 +448,46 @@ class KeyboardCanvasView(
                 backspaceDrawable.draw(canvas)
             } else {
                 labelPaint.color = textColor
-                labelPaint.textSize = when {
-                    spec.action is KeyAction.Space -> sp(12.5f)
-                    spec.isFunctional && spec.label.length > 2 -> sp(12f)
-                    spec.label.length >= 2 -> sp(15f)
-                    else -> sp(18.5f)
+                var desiredTextSize = when {
+                    spec.action is KeyAction.Space -> sp(12.5f * textScale)
+                    spec.isFunctional && spec.label.length > 2 -> sp(12f * textScale)
+                    spec.label.length >= 2 -> sp(15f * textScale)
+                    else -> sp(18.5f * textScale)
                 }
                 labelPaint.typeface = if (spec.isFunctional || spec.isPrimaryAction) {
                     Typeface.DEFAULT_BOLD
                 } else {
                     Typeface.SANS_SERIF
                 }
+                labelPaint.textSize = desiredTextSize
 
-                val hasSub = !spec.subLabel.isNullOrEmpty() && rect.width() > dp(24f)
-                val centerYOffset = if (hasSub) dp(1.8f) else 0f
+                // Fit label cleanly inside narrow resized keys without horizontal clipping
+                val maxLabelW = (rect.width() - dp(4f)).coerceAtLeast(dp(8f))
+                val measuredW = labelPaint.measureText(spec.label)
+                if (measuredW > maxLabelW && measuredW > 0f) {
+                    desiredTextSize *= (maxLabelW / measuredW).coerceIn(0.55f, 1f)
+                    labelPaint.textSize = desiredTextSize
+                }
+
+                val showSub = !spec.subLabel.isNullOrEmpty() &&
+                    rect.width() > dp(20f) &&
+                    rect.height() > dp(28f)
+                val centerYOffset = if (showSub) dp(1.8f * heightScale) else 0f
                 val baselineY = rect.centerY() + centerYOffset - (labelPaint.descent() + labelPaint.ascent()) / 2f
                 canvas.drawText(spec.label, rect.centerX(), baselineY, labelPaint)
             }
 
             // Subtle top-right secondary symbol hint (e.g. q%, w\, e|, a@, m?)
             val sub = spec.subLabel
-            if (!sub.isNullOrEmpty() && rect.width() > dp(24f)) {
+            if (!sub.isNullOrEmpty() && rect.width() > dp(20f) && rect.height() > dp(28f)) {
                 subLabelPaint.color = theme.keySubText.toInt()
-                subLabelPaint.textSize = sp(9.5f)
-                canvas.drawText(sub, rect.right - dp(3.5f), rect.top + dp(10.5f), subLabelPaint)
+                subLabelPaint.textSize = sp(9.5f * textScale).coerceAtLeast(sp(6.5f))
+                canvas.drawText(
+                    sub,
+                    rect.right - dp(3f * widthScale),
+                    rect.top + dp(10f * heightScale),
+                    subLabelPaint
+                )
             }
         }
     }

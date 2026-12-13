@@ -268,6 +268,7 @@ class CoreVoicePipelineTest {
                 longPressForSymbols = true,
                 showSuggestionStrip = false,
                 customRowHeightDp = 58,
+                customWidthFraction = 0.82f,
                 oneHandedMode = OneHandedMode.OFF,
                 isFloatingMode = true,
                 floatingWidthFraction = 0.82f,
@@ -293,9 +294,12 @@ class CoreVoicePipelineTest {
         assertEquals(original.settings.showCommaKey, restored.settings.showCommaKey)
         assertEquals(original.settings.showSuggestionStrip, restored.settings.showSuggestionStrip)
         assertEquals(original.settings.customRowHeightDp, restored.settings.customRowHeightDp)
+        assertEquals(original.settings.customWidthFraction, restored.settings.customWidthFraction, 0.001f)
         assertEquals(original.settings.isFloatingMode, restored.settings.isFloatingMode)
         assertEquals(original.settings.floatingOffsetXDp, restored.settings.floatingOffsetXDp)
         assertEquals(original.settings.floatingBottomLiftDp, restored.settings.floatingBottomLiftDp)
+        assertTrue(restored.settings.hasCustomPlacement)
+        assertTrue(restored.settings.hasCustomResizeOrMove)
         assertEquals(original.settings.activeLanguage, restored.settings.activeLanguage)
         assertEquals(original.customDictionary, restored.customDictionary)
         assertEquals(original.clipboardHistory, restored.clipboardHistory)

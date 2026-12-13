@@ -47,9 +47,10 @@ object KeyboardBackupCodec {
         sb.appendLine("    \"spacebarCursorControl\": ${s.spacebarCursorControl},")
         sb.appendLine("    \"heightPreset\": ${quote(s.heightPreset.name)},")
         sb.appendLine("    \"customRowHeightDp\": ${s.customRowHeightDp},")
+        sb.appendLine("    \"customWidthFraction\": ${s.effectiveWidthFraction},")
         sb.appendLine("    \"oneHandedMode\": ${quote(s.oneHandedMode.name)},")
-        sb.appendLine("    \"isFloatingMode\": ${s.isFloatingMode},")
-        sb.appendLine("    \"floatingWidthFraction\": ${s.floatingWidthFraction},")
+        sb.appendLine("    \"isFloatingMode\": ${s.hasCustomPlacement},")
+        sb.appendLine("    \"floatingWidthFraction\": ${s.effectiveWidthFraction},")
         sb.appendLine("    \"floatingOffsetXDp\": ${s.floatingOffsetXDp},")
         sb.appendLine("    \"floatingBottomLiftDp\": ${s.floatingBottomLiftDp},")
         sb.appendLine("    \"enabledLanguages\": [${s.enabledLanguages.joinToString(", ") { quote(it.name) }}],")
@@ -138,13 +139,19 @@ object KeyboardBackupCodec {
             spacebarCursorControl = settingsMap.boolOr("spacebarCursorControl", true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(settingsMap["heightPreset"] as? String),
             customRowHeightDp = settingsMap.intOr("customRowHeightDp", 0).let {
-                if (it == 0) 0 else it.coerceIn(36, 68)
+                if (it == 0) 0 else it.coerceIn(34, 72)
+            },
+            customWidthFraction = run {
+                val explicit = (settingsMap["customWidthFraction"] as? Number)?.toFloat()
+                val legacyFloat = settingsMap.boolOr("isFloatingMode", false)
+                val legacyW = settingsMap.floatOr("floatingWidthFraction", 1.0f)
+                (explicit ?: if (legacyFloat) legacyW else 1.0f).coerceIn(0.68f, 1.0f)
             },
             oneHandedMode = OneHandedMode.fromNameOrDefault(settingsMap["oneHandedMode"] as? String),
             isFloatingMode = settingsMap.boolOr("isFloatingMode", false),
-            floatingWidthFraction = settingsMap.floatOr("floatingWidthFraction", 0.86f).coerceIn(0.72f, 1.0f),
-            floatingOffsetXDp = settingsMap.intOr("floatingOffsetXDp", 0).coerceIn(-200, 200),
-            floatingBottomLiftDp = settingsMap.intOr("floatingBottomLiftDp", 0).coerceIn(0, 240),
+            floatingWidthFraction = settingsMap.floatOr("floatingWidthFraction", 1.0f).coerceIn(0.68f, 1.0f),
+            floatingOffsetXDp = settingsMap.intOr("floatingOffsetXDp", 0).coerceIn(-240, 240),
+            floatingBottomLiftDp = settingsMap.intOr("floatingBottomLiftDp", 0).coerceIn(0, 280),
             enabledLanguages = enabledLangs,
             activeLanguage = activeLang,
             selectedThemeId = (settingsMap["selectedThemeId"] as? String)
