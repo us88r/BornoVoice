@@ -17,6 +17,9 @@ import android.os.Looper
 import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.View
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
+import com.example.R
 import com.offlinevoice.core.keyboard.KeyAction
 import com.offlinevoice.core.keyboard.KeySpec
 import com.offlinevoice.core.keyboard.KeyboardLayer
@@ -141,6 +144,8 @@ class KeyboardCanvasView(
         typeface = Typeface.DEFAULT_BOLD
     }
     private val dstRect = Rect()
+    private val backspaceDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_backspace)
+        ?.mutate()
 
     init {
         rebuildRows()
@@ -399,30 +404,40 @@ class KeyboardCanvasView(
                 canvas.drawRoundRect(rect, radius, radius, keyBorderPaint)
             }
 
-            // Label
+            // Label or Vector Icon (Gboard-style Outlined Backspace icon)
             val textColor = when {
                 spec.isPrimaryAction -> if (Color.luminance(theme.accent.toInt()) > 0.55f) 0xFF0A0F0E.toInt() else 0xFFFFFFFF.toInt()
                 spec.action is KeyAction.Shift && (layer == KeyboardLayer.SHIFT || layer == KeyboardLayer.CAPS_LOCK) ->
                     if (Color.luminance(theme.accent.toInt()) > 0.55f) 0xFF0A0F0E.toInt() else 0xFFFFFFFF.toInt()
                 else -> theme.keyText.toInt()
             }
-            labelPaint.color = textColor
-            labelPaint.textSize = when {
-                spec.action is KeyAction.Space -> sp(12.5f)
-                spec.isFunctional && spec.label.length > 2 -> sp(12f)
-                spec.label.length >= 2 -> sp(15f)
-                else -> sp(18.5f)
-            }
-            labelPaint.typeface = if (spec.isFunctional || spec.isPrimaryAction) {
-                Typeface.DEFAULT_BOLD
+
+            if (spec.action is KeyAction.Backspace && backspaceDrawable != null) {
+                val iconSize = minOf(dp(22f), rect.height() * 0.56f, rect.width() * 0.56f).toInt()
+                val left = (rect.centerX() - iconSize / 2f).toInt()
+                val top = (rect.centerY() - iconSize / 2f).toInt()
+                DrawableCompat.setTint(backspaceDrawable, textColor)
+                backspaceDrawable.setBounds(left, top, left + iconSize, top + iconSize)
+                backspaceDrawable.draw(canvas)
             } else {
-                Typeface.SANS_SERIF
+                labelPaint.color = textColor
+                labelPaint.textSize = when {
+                    spec.action is KeyAction.Space -> sp(12.5f)
+                    spec.isFunctional && spec.label.length > 2 -> sp(12f)
+                    spec.label.length >= 2 -> sp(15f)
+                    else -> sp(18.5f)
+                }
+                labelPaint.typeface = if (spec.isFunctional || spec.isPrimaryAction) {
+                    Typeface.DEFAULT_BOLD
+                } else {
+                    Typeface.SANS_SERIF
+                }
+
+                val baselineY = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
+                canvas.drawText(spec.label, rect.centerX(), baselineY, labelPaint)
             }
 
-            val baselineY = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
-            canvas.drawText(spec.label, rect.centerX(), baselineY, labelPaint)
-
-            // Optional top-right sub-label hint for long-press alternates
+            // Optional top-right sub-label hint for non-Latin shift/conjunct alternates
             val sub = spec.subLabel
             if (!sub.isNullOrEmpty() && rect.width() > dp(26f)) {
                 subLabelPaint.color = theme.keySubText.toInt()

@@ -9,9 +9,11 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.example.R
 import com.offlinevoice.core.keyboard.ClipboardItem
 import com.offlinevoice.core.keyboard.EmojiCatalog
 import com.offlinevoice.core.keyboard.EmojiCategory
@@ -321,9 +323,20 @@ object KeyboardOverlayPanels {
         tabsScroll.addView(tabsRow)
         footer.addView(tabsScroll)
 
-        footer.addView(createChip(context, "⌫", theme.functionalKeyBg.toInt(), theme.keyText.toInt()) {
-            onBackspace()
-        })
+        val backspaceIconBtn = ImageView(context).apply {
+            setImageResource(R.drawable.ic_keyboard_backspace)
+            setColorFilter(theme.keyText.toInt())
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            contentDescription = "Backspace"
+            background = rounded(context, theme.functionalKeyBg.toInt(), 8f)
+            setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(context, 42),
+                dp(context, 32)
+            ).apply { marginStart = dp(context, 4) }
+            setOnClickListener { onBackspace() }
+        }
+        footer.addView(backspaceIconBtn)
 
         root.addView(footer)
         return root

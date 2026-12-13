@@ -17,6 +17,9 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.example.MainActivity
 import com.offlinevoice.android.BornoVoiceApplication
 import com.offlinevoice.android.ui.views.CompactWaveformView
@@ -93,7 +96,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private lateinit var bodyContainer: FrameLayout
     private lateinit var keyboardCanvasView: KeyboardCanvasView
     private lateinit var capsLockTopBtn: TextView
-    private lateinit var langTopBtn: TextView
+    private lateinit var atSymbolTopBtn: TextView
     private lateinit var banglaVoiceBtn: TextView
     private lateinit var englishVoiceBtn: TextView
     private lateinit var emojiTopBtn: TextView
@@ -161,12 +164,24 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             setOnClickListener { toggleAllCapsLock() }
         }
 
-        langTopBtn = createToolbarIconBtn("🌐") {
-            feedbackHelper.triggerKeyFeedback(currentSettings)
-            onKeyAction(KeyAction.Globe)
-        }
         clipboardTopBtn = createToolbarIconBtn("📋") { togglePanel(ActivePanel.CLIPBOARD) }
         emojiTopBtn = createToolbarIconBtn("😊") { togglePanel(ActivePanel.EMOJI) }
+        atSymbolTopBtn = TextView(this).apply {
+            text = "@"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            contentDescription = "Insert @ symbol"
+            layoutParams = LinearLayout.LayoutParams(
+                dp(32),
+                dp(32)
+            ).apply { marginEnd = dp(3) }
+            setOnClickListener {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                handleTextInput("@")
+            }
+        }
         themeTopBtn = createToolbarIconBtn("🎨") { togglePanel(ActivePanel.THEMES) }
 
         banglaVoiceBtn = createVoiceToolbarPill("🎤 বাংলা", 0xFF0B6E4F.toInt()) {
@@ -181,9 +196,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
 
         utilityIconsRow.addView(capsLockTopBtn)
-        utilityIconsRow.addView(langTopBtn)
         utilityIconsRow.addView(clipboardTopBtn)
         utilityIconsRow.addView(emojiTopBtn)
+        utilityIconsRow.addView(atSymbolTopBtn)
         utilityIconsRow.addView(themeTopBtn)
         utilityIconsRow.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
@@ -297,6 +312,25 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         bodyContainer.addView(keyboardCanvasView)
         rootLayout.addView(bodyContainer)
 
+        // Ensure keyboard sits cleanly above the Android system navigation bar and display cutouts
+        window?.window?.let { imeWindow ->
+            WindowCompat.setDecorFitsSystemWindows(imeWindow, false)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(rootLayout) { view, insets ->
+            val navAndCutout = insets.getInsets(
+                WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(navAndCutout.left, 0, navAndCutout.right, navAndCutout.bottom)
+            insets
+        }
+        rootLayout.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                ViewCompat.requestApplyInsets(v)
+            }
+
+            override fun onViewDetachedFromWindow(v: View) = Unit
+        })
+
         applyThemeStyling()
         observeSharedState()
         return rootLayout
@@ -320,6 +354,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
         applyThemeStyling()
         keyboardCanvasView.applyState(currentSettings, currentLayer)
+        if (::rootLayout.isInitialized) {
+            ViewCompat.requestApplyInsets(rootLayout)
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -412,11 +449,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             radiusDp = 9f,
             stroke = if (isCapsOn) null else currentTheme.keyBorder.toInt()
         )
-        langTopBtn.background = rounded(iconBg, 9f)
+        atSymbolTopBtn.setTextColor(currentTheme.keyText.toInt())
+        atSymbolTopBtn.background = rounded(iconBg, 9f)
         emojiTopBtn.background = rounded(if (activePanel == ActivePanel.EMOJI) activeBg else iconBg, 9f)
         clipboardTopBtn.background = rounded(if (activePanel == ActivePanel.CLIPBOARD) activeBg else iconBg, 9f)
         themeTopBtn.background = rounded(if (activePanel == ActivePanel.THEMES) activeBg else iconBg, 9f)
         settingsTopBtn.background = rounded(iconBg, 9f)
+
+        // Blend system navigation bar appearance cleanly with the active keyboard theme
+        window?.window?.let { imeWindow ->
+            @Suppress("DEPRECATION")
+            imeWindow.navigationBarColor = currentTheme.bgEnd.toInt()
+            WindowCompat.getInsetsController(imeWindow, rootLayout)
+                .isAppearanceLightNavigationBars = !currentTheme.isDark
+        }
     }
 
     // -------------------------------------------------------------------------

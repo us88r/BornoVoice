@@ -16,13 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,10 +43,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.BornoVoiceTheme
+import com.offlinevoice.android.ui.SettingsSection
 import com.offlinevoice.android.ui.VoiceWorkspaceViewModel
 import com.offlinevoice.android.ui.WorkspaceTab
 import com.offlinevoice.android.ui.screens.ClipboardManagerScreen
-import com.offlinevoice.android.ui.screens.KeyboardSettingsScreen
+import com.offlinevoice.android.ui.screens.KeyboardLanguagesScreen
+import com.offlinevoice.android.ui.screens.KeyboardPreferencesScreen
+import com.offlinevoice.android.ui.screens.KeyboardSettingsMenuScreen
 import com.offlinevoice.android.ui.screens.ModelSetupScreen
 import com.offlinevoice.android.ui.screens.ThemeGalleryScreen
 import com.offlinevoice.android.ui.screens.VoiceHomeScreen
@@ -104,9 +103,9 @@ private fun BornoVoiceRoot(
 
     LaunchedEffect(externalDestination) {
         when (externalDestination) {
-            MainActivity.DEST_THEMES -> viewModel.selectTab(WorkspaceTab.THEMES)
-            MainActivity.DEST_SETTINGS -> viewModel.selectTab(WorkspaceTab.SETTINGS)
-            MainActivity.DEST_CLIPBOARD -> viewModel.selectTab(WorkspaceTab.CLIPBOARD)
+            MainActivity.DEST_THEMES -> viewModel.openSettingsSection(SettingsSection.THEMES)
+            MainActivity.DEST_SETTINGS -> viewModel.openSettingsSection(SettingsSection.MENU)
+            MainActivity.DEST_CLIPBOARD -> viewModel.openSettingsSection(SettingsSection.CLIPBOARD)
             MainActivity.DEST_MODEL_SETUP -> viewModel.openModelSetup()
         }
         if (externalDestination != null) {
@@ -178,7 +177,7 @@ private fun BornoVoiceRoot(
         return
     }
 
-    if (uiState.selectedTab != WorkspaceTab.HOME) {
+    if (uiState.selectedTab == WorkspaceTab.SETTINGS && uiState.settingsSection == SettingsSection.MENU) {
         BackHandler {
             viewModel.selectTab(WorkspaceTab.HOME)
         }
@@ -195,8 +194,6 @@ private fun BornoVoiceRoot(
                     val selected = uiState.selectedTab == tab
                     val icon = when (tab) {
                         WorkspaceTab.HOME -> if (selected) Icons.Filled.Mic else Icons.Outlined.Mic
-                        WorkspaceTab.THEMES -> if (selected) Icons.Filled.Palette else Icons.Outlined.Palette
-                        WorkspaceTab.CLIPBOARD -> if (selected) Icons.Filled.ContentPaste else Icons.Outlined.ContentPaste
                         WorkspaceTab.SETTINGS -> if (selected) Icons.Filled.Tune else Icons.Outlined.Tune
                     }
                     NavigationBarItem(
@@ -255,59 +252,80 @@ private fun BornoVoiceRoot(
                     )
                 }
 
-                WorkspaceTab.THEMES -> {
-                    ThemeGalleryScreen(
-                        keyboardSettings = uiState.keyboardSettings,
-                        onSelectTheme = viewModel::selectTheme,
-                        onToggleKeyBorders = viewModel::setShowKeyBorders,
-                        onSelectCornerStyle = viewModel::setKeyCornerStyle,
-                        onToggleKeyShadow = viewModel::setShowKeyShadow,
-                        onPickBackgroundPhoto = {
-                            backgroundPhotoPicker.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        onClearBackgroundPhoto = viewModel::clearCustomBackgroundPhoto,
-                        onBlurChange = viewModel::setBackgroundBlur,
-                        onDimChange = viewModel::setBackgroundDimOpacity
-                    )
-                }
-
-                WorkspaceTab.CLIPBOARD -> {
-                    ClipboardManagerScreen(
-                        items = uiState.clipboardItems,
-                        onAddManualClip = viewModel::addManualClip,
-                        onTogglePin = viewModel::togglePinClip,
-                        onCopyClip = viewModel::copyClipToSystem,
-                        onDeleteClip = viewModel::deleteClip,
-                        onClearUnpinned = viewModel::clearUnpinnedClips
-                    )
-                }
-
                 WorkspaceTab.SETTINGS -> {
-                    KeyboardSettingsScreen(
-                        keyboardSettings = uiState.keyboardSettings,
-                        onToggleLanguage = viewModel::toggleLanguageEnabled,
-                        onSetActiveLanguage = viewModel::setActiveLanguage,
-                        onAllCapsLockChange = viewModel::setAllCapsLock,
-                        onAutoCapChange = viewModel::setAutoCapitalization,
-                        onDoubleSpaceChange = viewModel::setDoubleSpacePeriod,
-                        onShowNumberRowChange = viewModel::setShowNumberRow,
-                        onLongPressDelayChange = viewModel::setLongPressDelayMs,
-                        onSoundEnabledChange = viewModel::setKeypressSoundEnabled,
-                        onSoundVolumeChange = viewModel::setKeypressSoundVolume,
-                        onHapticEnabledChange = viewModel::setHapticEnabled,
-                        onHapticIntensityChange = viewModel::setHapticIntensity,
-                        onKeyPopupChange = viewModel::setKeyPopupEnabled,
-                        onSpacebarCursorChange = viewModel::setSpacebarCursorControl,
-                        onSwipeDeleteChange = viewModel::setSwipeDeleteEnabled,
-                        onHeightPresetChange = viewModel::setKeyboardHeightPreset,
-                        onOneHandedModeChange = viewModel::setOneHandedMode,
-                        onShowKeyBordersChange = viewModel::setShowKeyBorders,
-                        onKeyCornerRadiusChange = viewModel::setKeyCornerRadiusDp,
-                        onShowKeyShadowChange = viewModel::setShowKeyShadow,
-                        onOpenThemesGallery = { viewModel.selectTab(WorkspaceTab.THEMES) }
-                    )
+                    when (uiState.settingsSection) {
+                        SettingsSection.MENU -> {
+                            KeyboardSettingsMenuScreen(
+                                keyboardSettings = uiState.keyboardSettings,
+                                clipboardCount = uiState.clipboardItems.size,
+                                onOpenSection = viewModel::openSettingsSection
+                            )
+                        }
+
+                        SettingsSection.LANGUAGES -> {
+                            KeyboardLanguagesScreen(
+                                keyboardSettings = uiState.keyboardSettings,
+                                onToggleLanguage = viewModel::toggleLanguageEnabled,
+                                onSetActiveLanguage = viewModel::setActiveLanguage,
+                                onBack = viewModel::navigateBackFromSettingsSection
+                            )
+                        }
+
+                        SettingsSection.PREFERENCES -> {
+                            KeyboardPreferencesScreen(
+                                keyboardSettings = uiState.keyboardSettings,
+                                onShowNumberRowChange = viewModel::setShowNumberRow,
+                                onAllCapsLockChange = viewModel::setAllCapsLock,
+                                onAutoCapChange = viewModel::setAutoCapitalization,
+                                onDoubleSpaceChange = viewModel::setDoubleSpacePeriod,
+                                onLongPressDelayChange = viewModel::setLongPressDelayMs,
+                                onSoundEnabledChange = viewModel::setKeypressSoundEnabled,
+                                onSoundVolumeChange = viewModel::setKeypressSoundVolume,
+                                onHapticEnabledChange = viewModel::setHapticEnabled,
+                                onHapticIntensityChange = viewModel::setHapticIntensity,
+                                onKeyPopupChange = viewModel::setKeyPopupEnabled,
+                                onSpacebarCursorChange = viewModel::setSpacebarCursorControl,
+                                onSwipeDeleteChange = viewModel::setSwipeDeleteEnabled,
+                                onHeightPresetChange = viewModel::setKeyboardHeightPreset,
+                                onOneHandedModeChange = viewModel::setOneHandedMode,
+                                onShowKeyBordersChange = viewModel::setShowKeyBorders,
+                                onKeyCornerRadiusChange = viewModel::setKeyCornerRadiusDp,
+                                onShowKeyShadowChange = viewModel::setShowKeyShadow,
+                                onBack = viewModel::navigateBackFromSettingsSection
+                            )
+                        }
+
+                        SettingsSection.THEMES -> {
+                            ThemeGalleryScreen(
+                                keyboardSettings = uiState.keyboardSettings,
+                                onSelectTheme = viewModel::selectTheme,
+                                onToggleKeyBorders = viewModel::setShowKeyBorders,
+                                onSelectCornerStyle = viewModel::setKeyCornerStyle,
+                                onToggleKeyShadow = viewModel::setShowKeyShadow,
+                                onPickBackgroundPhoto = {
+                                    backgroundPhotoPicker.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                onClearBackgroundPhoto = viewModel::clearCustomBackgroundPhoto,
+                                onBlurChange = viewModel::setBackgroundBlur,
+                                onDimChange = viewModel::setBackgroundDimOpacity,
+                                onNavigateBack = viewModel::navigateBackFromSettingsSection
+                            )
+                        }
+
+                        SettingsSection.CLIPBOARD -> {
+                            ClipboardManagerScreen(
+                                items = uiState.clipboardItems,
+                                onAddManualClip = viewModel::addManualClip,
+                                onTogglePin = viewModel::togglePinClip,
+                                onCopyClip = viewModel::copyClipToSystem,
+                                onDeleteClip = viewModel::deleteClip,
+                                onClearUnpinned = viewModel::clearUnpinnedClips,
+                                onNavigateBack = viewModel::navigateBackFromSettingsSection
+                            )
+                        }
+                    }
                 }
             }
         }

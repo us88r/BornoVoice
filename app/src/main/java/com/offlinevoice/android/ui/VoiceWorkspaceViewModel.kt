@@ -28,14 +28,21 @@ import kotlinx.coroutines.launch
 
 enum class WorkspaceTab(val label: String) {
     HOME("Voice"),
-    THEMES("Themes"),
-    CLIPBOARD("Clipboard"),
     SETTINGS("KB Settings")
+}
+
+enum class SettingsSection(val title: String) {
+    MENU("Keyboard Settings"),
+    LANGUAGES("Languages"),
+    PREFERENCES("Preferences"),
+    THEMES("Theme"),
+    CLIPBOARD("Clipboard")
 }
 
 data class VoiceWorkspaceUiState(
     val showModelSetup: Boolean,
     val selectedTab: WorkspaceTab = WorkspaceTab.HOME,
+    val settingsSection: SettingsSection = SettingsSection.MENU,
     val modelStatus: ModelFilesStatus,
     val settings: VoiceSettings = VoiceSettings(),
     val keyboardSettings: KeyboardSettings = KeyboardSettings(),
@@ -119,7 +126,29 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun selectTab(tab: WorkspaceTab) {
-        _uiState.update { it.copy(selectedTab = tab, showModelSetup = false, feedbackBanner = null) }
+        _uiState.update {
+            it.copy(
+                selectedTab = tab,
+                settingsSection = if (tab == WorkspaceTab.SETTINGS) SettingsSection.MENU else it.settingsSection,
+                showModelSetup = false,
+                feedbackBanner = null
+            )
+        }
+    }
+
+    fun openSettingsSection(section: SettingsSection) {
+        _uiState.update {
+            it.copy(
+                selectedTab = WorkspaceTab.SETTINGS,
+                settingsSection = section,
+                showModelSetup = false,
+                feedbackBanner = null
+            )
+        }
+    }
+
+    fun navigateBackFromSettingsSection() {
+        _uiState.update { it.copy(settingsSection = SettingsSection.MENU, feedbackBanner = null) }
     }
 
     fun openModelSetup() {

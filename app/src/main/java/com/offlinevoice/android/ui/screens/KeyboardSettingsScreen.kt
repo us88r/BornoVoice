@@ -1,6 +1,9 @@
 package com.offlinevoice.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,25 +19,35 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.offlinevoice.android.ui.SettingsSection
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
@@ -42,24 +55,260 @@ import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
 
 /**
- * Dedicated Keyboard Settings screen containing ONLY keyboard preferences,
- * organized into 5 clear sections:
- * 1. Languages & Layouts
- * 2. Typing & Capitalization (including ALL CAPS Lock)
- * 3. Key Feedback & Sound
- * 4. Gestures & Layout
- * 5. Key Style & Appearance (with quick access to 100+ Themes Gallery)
+ * Categorized Gboard-style Keyboard Settings menu:
+ * - Languages (dedicated sub-screen)
+ * - Preferences (dedicated sub-screen for typing, key display, feedback, gestures & layout)
+ * - Theme (opens 105-theme gallery & key style editor)
+ * - Clipboard (opens 50-item offline clipboard manager)
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun KeyboardSettingsScreen(
+fun KeyboardSettingsMenuScreen(
+    keyboardSettings: KeyboardSettings,
+    clipboardCount: Int,
+    onOpenSection: (SettingsSection) -> Unit
+) {
+    val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Keyboard Settings",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "BornoVoice Offline Keyboard",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Language,
+                        title = "Languages",
+                        subtitle = "${keyboardSettings.activeLanguage.displayName} · ${keyboardSettings.enabledLanguages.size} enabled",
+                        tag = "kb_menu_languages",
+                        onClick = { onOpenSection(SettingsSection.LANGUAGES) }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Tune,
+                        title = "Preferences",
+                        subtitle = "Number row, ALL CAPS, sound, vibration, gestures & height",
+                        tag = "kb_menu_preferences",
+                        onClick = { onOpenSection(SettingsSection.PREFERENCES) }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Palette,
+                        title = "Theme",
+                        subtitle = "${activeTheme.name} · ${KeyboardThemeCatalog.allThemes.size} offline themes",
+                        tag = "kb_menu_theme",
+                        onClick = { onOpenSection(SettingsSection.THEMES) }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Filled.ContentPaste,
+                        title = "Clipboard",
+                        subtitle = "$clipboardCount saved clip(s) · Pin & manage offline history",
+                        tag = "kb_menu_clipboard",
+                        onClick = { onOpenSection(SettingsSection.CLIPBOARD) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsMenuRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "Open $title",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Dedicated Languages sub-screen inside KB Settings.
+ */
+@Composable
+fun KeyboardLanguagesScreen(
     keyboardSettings: KeyboardSettings,
     onToggleLanguage: (KeyboardLanguageId, Boolean) -> Unit,
     onSetActiveLanguage: (KeyboardLanguageId) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 680.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            SubScreenHeader(
+                title = "Languages",
+                subtitle = "${keyboardSettings.enabledLanguages.size} of ${KeyboardLanguageId.entries.size} layouts enabled · Switch anytime with 🌐",
+                onBack = onBack
+            )
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    KeyboardLanguageId.entries.forEachIndexed { idx, lang ->
+                        val enabled = lang in keyboardSettings.enabledLanguages
+                        val isActive = lang == keyboardSettings.activeLanguage
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = lang.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(lang.nativeName)
+                                        if (lang.isPhonetic) append(" · Phonetic")
+                                        if (isActive) append(" · Active")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                            if (enabled && !isActive) {
+                                OutlinedButton(
+                                    onClick = { onSetActiveLanguage(lang) },
+                                    shape = MaterialTheme.shapes.small,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                ) {
+                                    Text("Use")
+                                }
+                            }
+                            Switch(
+                                checked = enabled,
+                                onCheckedChange = { onToggleLanguage(lang, it) },
+                                modifier = Modifier.testTag("lang_toggle_${lang.name.lowercase()}")
+                            )
+                        }
+                        if (idx < KeyboardLanguageId.entries.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+/**
+ * Dedicated Preferences sub-screen inside KB Settings grouping typing, key display,
+ * feedback, gestures, layout height/one-handed mode, and key appearance controls.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun KeyboardPreferencesScreen(
+    keyboardSettings: KeyboardSettings,
+    onShowNumberRowChange: (Boolean) -> Unit,
     onAllCapsLockChange: (Boolean) -> Unit,
     onAutoCapChange: (Boolean) -> Unit,
     onDoubleSpaceChange: (Boolean) -> Unit,
-    onShowNumberRowChange: (Boolean) -> Unit,
     onLongPressDelayChange: (Int) -> Unit,
     onSoundEnabledChange: (Boolean) -> Unit,
     onSoundVolumeChange: (Float) -> Unit,
@@ -73,9 +322,9 @@ fun KeyboardSettingsScreen(
     onShowKeyBordersChange: (Boolean) -> Unit,
     onKeyCornerRadiusChange: (Float) -> Unit,
     onShowKeyShadowChange: (Boolean) -> Unit,
-    onOpenThemesGallery: () -> Unit
+    onBack: () -> Unit
 ) {
-    val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
+    BackHandler(onBack = onBack)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -86,83 +335,26 @@ fun KeyboardSettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 680.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column {
-                Text(
-                    text = "Keyboard Settings",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = "Customize languages, typing behavior, haptics, gestures, and key appearance.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            SubScreenHeader(
+                title = "Preferences",
+                subtitle = "Keys, capitalization, sound, vibration, and gestures",
+                onBack = onBack
+            )
 
-            // 1. Languages & Layouts
-            SettingsSectionCard(
-                title = "1. Languages & Layouts (${keyboardSettings.enabledLanguages.size}/${KeyboardLanguageId.entries.size})"
-            ) {
-                Text(
-                    text = "Switch enabled languages anytime via the Globe (🌐) key or Spacebar swipe.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            // Typing & Key Display
+            SettingsSectionCard(title = "Typing & Key Display") {
+                ToggleRow(
+                    title = "Number Row",
+                    subtitle = "Always show 1–0 (or localized digits) above the top letter row",
+                    checked = keyboardSettings.showNumberRow,
+                    onCheckedChange = onShowNumberRowChange,
+                    tag = "setting_number_row"
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                KeyboardLanguageId.entries.forEachIndexed { idx, lang ->
-                    val enabled = lang in keyboardSettings.enabledLanguages
-                    val isActive = lang == keyboardSettings.activeLanguage
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = lang.displayName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = buildString {
-                                    append(lang.nativeName)
-                                    if (lang.isPhonetic) append(" · Phonetic")
-                                    if (isActive) append(" · Active")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (isActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                        }
-                        if (enabled && !isActive) {
-                            OutlinedButton(
-                                onClick = { onSetActiveLanguage(lang) },
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.padding(end = 8.dp)
-                            ) {
-                                Text("Use")
-                            }
-                        }
-                        Switch(
-                            checked = enabled,
-                            onCheckedChange = { onToggleLanguage(lang, it) },
-                            modifier = Modifier.testTag("lang_toggle_${lang.name.lowercase()}")
-                        )
-                    }
-                    if (idx < KeyboardLanguageId.entries.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            }
-
-            // 2. Typing & Capitalization
-            SettingsSectionCard(title = "2. Typing & Capitalization") {
                 ToggleRow(
                     title = "ALL CAPS Lock (Default Uppercase)",
                     subtitle = "Continuously type English & cased letters in UPPERCASE (synced with keyboard CAPS toggle)",
@@ -190,15 +382,6 @@ fun KeyboardSettingsScreen(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                ToggleRow(
-                    title = "Show Number Row",
-                    subtitle = "Keep 1–0 (or localized digits) always visible above letters",
-                    checked = keyboardSettings.showNumberRow,
-                    onCheckedChange = onShowNumberRowChange,
-                    tag = "setting_number_row"
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                 SliderRow(
                     label = "Long-Press Key Delay: ${keyboardSettings.longPressDelayMs} ms",
                     value = keyboardSettings.longPressDelayMs.toFloat(),
@@ -207,11 +390,11 @@ fun KeyboardSettingsScreen(
                 )
             }
 
-            // 3. Key Feedback & Sound
-            SettingsSectionCard(title = "3. Key Feedback & Sound") {
+            // Key Feedback & Sound
+            SettingsSectionCard(title = "Key Feedback & Sound") {
                 ToggleRow(
                     title = "Keypress Sound",
-                    subtitle = "Play subtle audio click when tapping keys",
+                    subtitle = "Play subtle audio click on keypress",
                     checked = keyboardSettings.keypressSoundEnabled,
                     onCheckedChange = onSoundEnabledChange,
                     tag = "setting_sound_enabled"
@@ -228,7 +411,7 @@ fun KeyboardSettingsScreen(
 
                 ToggleRow(
                     title = "Keypress Vibration (Haptic)",
-                    subtitle = "Tactile vibration feedback on keypress",
+                    subtitle = "Tactile vibration feedback when typing",
                     checked = keyboardSettings.hapticEnabled,
                     onCheckedChange = onHapticEnabledChange,
                     tag = "setting_haptic_enabled"
@@ -252,8 +435,8 @@ fun KeyboardSettingsScreen(
                 )
             }
 
-            // 4. Gestures & Layout
-            SettingsSectionCard(title = "4. Gestures & Layout") {
+            // Gestures & Layout
+            SettingsSectionCard(title = "Gestures & Layout") {
                 ToggleRow(
                     title = "Spacebar Cursor Control",
                     subtitle = "Slide across Spacebar to move cursor (turn off for Spacebar language swipe)",
@@ -265,7 +448,7 @@ fun KeyboardSettingsScreen(
 
                 ToggleRow(
                     title = "Swipe Backspace to Delete Word",
-                    subtitle = "Slide left from Backspace to quickly remove whole words",
+                    subtitle = "Slide left from Backspace to quickly delete whole words",
                     checked = keyboardSettings.swipeDeleteEnabled,
                     onCheckedChange = onSwipeDeleteChange,
                     tag = "setting_swipe_delete"
@@ -311,11 +494,11 @@ fun KeyboardSettingsScreen(
                 }
             }
 
-            // 5. Key Style & Appearance
-            SettingsSectionCard(title = "5. Key Style & Appearance") {
+            // Key Style
+            SettingsSectionCard(title = "Key Style") {
                 ToggleRow(
                     title = "Show Key Borders",
-                    subtitle = "Outline individual keys or use a clean flat borderless layout",
+                    subtitle = "Outline individual keys or use a clean borderless style",
                     checked = keyboardSettings.keyDesign.showKeyBorders,
                     onCheckedChange = onShowKeyBordersChange,
                     tag = "setting_show_key_borders"
@@ -332,31 +515,54 @@ fun KeyboardSettingsScreen(
 
                 ToggleRow(
                     title = "Key Elevation / 3D Shadow",
-                    subtitle = "Subtle drop shadow under each key for depth",
+                    subtitle = "Subtle shadow under each key for tactile depth",
                     checked = keyboardSettings.keyDesign.showKeyShadow,
                     onCheckedChange = onShowKeyShadowChange,
                     tag = "setting_show_key_shadow"
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                Button(
-                    onClick = onOpenThemesGallery,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("open_themes_gallery_from_settings")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Palette,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("Open 100+ Themes Gallery · ${activeTheme.name}")
-                }
             }
 
             Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable
+internal fun SubScreenHeader(
+    title: String,
+    subtitle: String,
+    onBack: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag("settings_subscreen_back_button")
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "Back to Keyboard Settings",
+                tint = MaterialTheme.colorScheme.onBackground
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

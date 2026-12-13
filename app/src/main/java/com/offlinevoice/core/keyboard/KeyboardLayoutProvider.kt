@@ -326,7 +326,7 @@ object KeyboardLayoutProvider {
         val mappedAlts = if (shifted) alts.map { it.uppercase() } else alts
         return KeySpec(
             label = text,
-            subLabel = mappedAlts.firstOrNull(),
+            subLabel = null,
             action = KeyAction.Text(text, mappedAlts),
             weight = 1f
         )

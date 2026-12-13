@@ -91,6 +91,9 @@ class CoreVoicePipelineTest {
         )
         val firstRowLabels = capsRows.first().map { it.label }
         assertEquals(listOf("Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"), firstRowLabels)
+        // Verify clean letter keys (no secondary corner shortcut hints)
+        val allLetterKeys = capsRows.take(3).flatten().filter { !it.isFunctional }
+        assertTrue(allLetterKeys.all { it.subLabel == null })
     }
 
     @Test
