@@ -80,8 +80,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     // Phonetic composing & smart typing state
     private val composingBuffer = StringBuilder()
+    private val shadowCurrentWord = StringBuilder()
+    private var shadowPreviousWord: String = ""
     private var lastShiftTapTime = 0L
     private var lastSpaceTapTime = 0L
+
+    // Interactive suggestion strip Edit / Delete state
+    private var actionSuggestionWord: String? = null
+    private var editingSuggestionOriginal: String? = null
+    private val editingSuggestionBuffer = StringBuilder()
+    private var activeVoiceHasComposing = false
 
     // Sub-panel local UI state
     private var selectedEmojiCategory = EmojiCategory.SMILEYS
@@ -350,13 +358,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
 
         voiceStopBtn = TextView(this).apply {
-            text = "✓ Done"
+            text = "■ Stop"
             gravity = Gravity.CENTER
             setTextColor(0xFFFFFFFF.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = rounded(0xFF0B6E4F.toInt(), 9f)
+            background = rounded(0xFFDC2626.toInt(), 9f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -572,6 +580,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         container.clipboardHistory.syncSystemClipboard()
 
         composingBuffer.clear()
+        shadowCurrentWord.clear()
+        shadowPreviousWord = ""
+        actionSuggestionWord = null
+        editingSuggestionOriginal = null
+        editingSuggestionBuffer.clear()
+        activeVoiceHasComposing = false
         isResizeModeActive = false
         activePanel = ActivePanel.KEYBOARD
         currentSettings = container.keyboardPreferences.settings.value
@@ -950,6 +964,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     override fun onKeyAction(action: KeyAction, isLongPress: Boolean) {
+        // When inline suggestion editing is active, route keyboard typing directly into the edit buffer
+        if (editingSuggestionOriginal != null) {
+            if (handleInlineSuggestionEditKey(action)) return
+        }
+        if (actionSuggestionWord != null) {
+            actionSuggestionWord = null
+        }
+
         val ic = currentInputConnection ?: return
 
         when (action) {
@@ -993,8 +1015,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     val selected = ic.getSelectedText(0)
                     if (!selected.isNullOrEmpty()) {
                         ic.commitText("", 1)
+                        shadowCurrentWord.clear()
                     } else {
                         ic.deleteSurroundingText(1, 0)
+                        if (shadowCurrentWord.isNotEmpty()) {
+                            shadowCurrentWord.deleteCharAt(shadowCurrentWord.length - 1)
+                        }
                     }
                 }
                 updateAutoShiftAfterEdit()
@@ -1011,8 +1037,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     composingBuffer.clear()
                     ic.commitText("$converted ", 1)
                     learnWord(converted)
+                    shadowPreviousWord = converted
+                    shadowCurrentWord.clear()
                 } else {
                     learnWordBeforeCursor()
+                    if (shadowCurrentWord.isNotEmpty()) {
+                        shadowPreviousWord = shadowCurrentWord.toString()
+                        shadowCurrentWord.clear()
+                    }
                     if (currentSettings.doubleSpacePeriod && now - lastSpaceTapTime < 360L) {
                         val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
                         if (before.endsWith(" ") && before.length >= 2 && !before[before.length - 2].isWhitespace()) {
@@ -1035,6 +1067,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     commitComposingIfNeeded()
                 } else {
                     learnWordBeforeCursor()
+                }
+                if (shadowCurrentWord.isNotEmpty()) {
+                    shadowPreviousWord = shadowCurrentWord.toString()
+                    shadowCurrentWord.clear()
                 }
                 val imeAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
                     ?: EditorInfo.IME_ACTION_NONE
@@ -1091,6 +1127,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     override fun onBackspaceWordSwipe() {
+        if (editingSuggestionOriginal != null) {
+            editingSuggestionBuffer.clear()
+            refreshSuggestionsUI()
+            return
+        }
         val ic = currentInputConnection ?: return
         if (composingBuffer.isNotEmpty()) {
             composingBuffer.clear()
@@ -1099,7 +1140,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return
         }
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
-        if (before.isEmpty()) return
+        if (before.isEmpty()) {
+            if (shadowCurrentWord.isNotEmpty()) {
+                ic.deleteSurroundingText(shadowCurrentWord.length, 0)
+                shadowCurrentWord.clear()
+                feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
+                refreshSuggestionsUI()
+            }
+            return
+        }
         var deleteCount = 0
         var idx = before.length - 1
         while (idx >= 0 && before[idx].isWhitespace()) {
@@ -1112,13 +1161,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
         if (deleteCount > 0) {
             ic.deleteSurroundingText(deleteCount, 0)
+            shadowCurrentWord.clear()
             feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
+            refreshSuggestionsUI()
         }
     }
 
     override fun onSpacebarCursorDelta(delta: Int) {
         val ic = currentInputConnection ?: return
         commitComposingIfNeeded()
+        shadowCurrentWord.clear()
         val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
         if (extracted != null) {
             val currentPos = extracted.selectionEnd
@@ -1144,6 +1196,66 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         refreshSuggestionsUI()
     }
 
+    private fun handleInlineSuggestionEditKey(action: KeyAction): Boolean {
+        return when (action) {
+            is KeyAction.Text -> {
+                editingSuggestionBuffer.append(action.output)
+                if (currentLayer == KeyboardLayer.SHIFT) {
+                    currentLayer = KeyboardLayer.NORMAL
+                    keyboardCanvasView.applyState(currentSettings, currentLayer)
+                }
+                refreshSuggestionsUI()
+                true
+            }
+            KeyAction.Backspace -> {
+                if (editingSuggestionBuffer.isNotEmpty()) {
+                    editingSuggestionBuffer.deleteCharAt(editingSuggestionBuffer.length - 1)
+                }
+                refreshSuggestionsUI()
+                true
+            }
+            KeyAction.Space -> {
+                editingSuggestionBuffer.append(' ')
+                refreshSuggestionsUI()
+                true
+            }
+            KeyAction.Enter -> {
+                saveInlineEditedSuggestion()
+                true
+            }
+            KeyAction.Shift,
+            KeyAction.ToggleSymbols,
+            KeyAction.ToggleSymbolsAlt,
+            KeyAction.Globe -> false
+            KeyAction.Emoji -> {
+                cancelInlineSuggestionEdit()
+                false
+            }
+        }
+    }
+
+    private fun saveInlineEditedSuggestion() {
+        val original = editingSuggestionOriginal ?: return
+        val edited = editingSuggestionBuffer.toString().trim()
+        val container = BornoVoiceApplication.container(this)
+        if (edited.isNotEmpty()) {
+            container.userDictionary.editWord(original, edited)
+            container.dataBackupManager.triggerSuggestionSaveAsync()
+        }
+        editingSuggestionOriginal = null
+        editingSuggestionBuffer.clear()
+        actionSuggestionWord = null
+        feedbackHelper.triggerKeyFeedback(currentSettings)
+        refreshSuggestionsUI()
+    }
+
+    private fun cancelInlineSuggestionEdit() {
+        editingSuggestionOriginal = null
+        editingSuggestionBuffer.clear()
+        actionSuggestionWord = null
+        refreshSuggestionsUI()
+    }
+
     private fun handleTextInput(output: String) {
         val ic = currentInputConnection ?: return
         val isPhonetic = currentSettings.activeLanguage.isPhonetic &&
@@ -1162,9 +1274,28 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 composingBuffer.clear()
                 ic.commitText(converted + output, 1)
                 learnWord(converted)
+                shadowPreviousWord = converted
+                shadowCurrentWord.clear()
             } else {
                 if (output.length == 1 && !isWordChar(output[0])) {
                     learnWordBeforeCursor()
+                    if (shadowCurrentWord.isNotEmpty()) {
+                        shadowPreviousWord = shadowCurrentWord.toString()
+                        shadowCurrentWord.clear()
+                    }
+                } else {
+                    for (ch in output) {
+                        if (isWordChar(ch)) {
+                            shadowCurrentWord.append(ch)
+                        } else {
+                            if (shadowCurrentWord.isNotEmpty()) {
+                                val finished = shadowCurrentWord.toString()
+                                learnWord(finished)
+                                shadowPreviousWord = finished
+                                shadowCurrentWord.clear()
+                            }
+                        }
+                    }
                 }
                 ic.commitText(output, 1)
             }
@@ -1188,6 +1319,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         composingBuffer.clear()
         ic?.commitText(converted, 1)
         learnWord(converted)
+        shadowPreviousWord = converted
+        shadowCurrentWord.clear()
         refreshSuggestionsUI()
     }
 
@@ -1195,15 +1328,28 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         return ch.isLetter() || ch == '\'' || ch == '’' || ch in '\u0980'..'\u09FF'
     }
 
+    private fun isMaskedOrRestrictedText(text: String): Boolean {
+        if (text.isEmpty()) return true
+        return text.all { it == '\u2022' || it == '\u25CF' || it == '*' || it.isWhitespace() }
+    }
+
+    /**
+     * Extracts (currentWord, previousWord) universally across all Android apps, password/secure
+     * fields, and custom WebViews. Falls back seamlessly to the IME's shadow word tracker whenever
+     * [android.view.inputmethod.InputConnection.getTextBeforeCursor] returns empty or masked text.
+     */
     private fun extractWordContextBeforeCursor(): Pair<String, String> {
         if (composingBuffer.isNotEmpty()) {
             val before = currentInputConnection?.getTextBeforeCursor(48, 0)?.toString().orEmpty()
             val prevTokens = before.trimEnd().split(Regex("\\s+")).filter { it.isNotBlank() }
-            val prevWord = if (prevTokens.size >= 2) prevTokens[prevTokens.size - 2] else ""
+            val prevWord = if (prevTokens.size >= 2) prevTokens[prevTokens.size - 2] else shadowPreviousWord
             return composingBuffer.toString() to prevWord
         }
+
         val before = currentInputConnection?.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-        if (before.isEmpty()) return "" to ""
+        if (isMaskedOrRestrictedText(before)) {
+            return shadowCurrentWord.toString() to shadowPreviousWord
+        }
 
         val endsWithWordChar = isWordChar(before.last())
         if (endsWithWordChar) {
@@ -1216,17 +1362,23 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 .orEmpty()
             return currentWord to prevWord
         } else {
+            // In some custom WebViews, getTextBeforeCursor lags behind shadowCurrentWord
+            if (shadowCurrentWord.isNotEmpty() && !before.endsWith(" ")) {
+                return shadowCurrentWord.toString() to shadowPreviousWord
+            }
             val prevWord = before.trimEnd()
                 .split(Regex("[\\s.,!?;:\"'()\\[\\]{}।\\-]+"))
                 .lastOrNull { it.isNotBlank() }
                 .orEmpty()
+                .ifEmpty { shadowPreviousWord }
             return "" to prevWord
         }
     }
 
     private fun learnWord(word: String) {
         if (word.length >= 2) {
-            BornoVoiceApplication.container(this).userDictionary.learnWord(word)
+            val container = BornoVoiceApplication.container(this)
+            container.userDictionary.learnWord(word)
         }
     }
 
@@ -1240,19 +1392,32 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun applySuggestionCandidate(word: String) {
         val ic = currentInputConnection ?: return
         feedbackHelper.triggerKeyFeedback(currentSettings)
+        actionSuggestionWord = null
         if (composingBuffer.isNotEmpty()) {
             composingBuffer.clear()
             ic.commitText("$word ", 1)
         } else {
             val (currentWord, _) = extractWordContextBeforeCursor()
-            if (currentWord.isNotEmpty()) {
-                ic.deleteSurroundingText(currentWord.length, 0)
+            val deleteCount = when {
+                currentWord.isNotEmpty() -> currentWord.length
+                shadowCurrentWord.isNotEmpty() -> shadowCurrentWord.length
+                else -> 0
+            }
+            if (deleteCount > 0) {
+                ic.deleteSurroundingText(deleteCount, 0)
             }
             val beforeNow = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-            val leadingSpace = if (beforeNow.isNotEmpty() && isWordChar(beforeNow.last())) " " else ""
+            val leadingSpace = if (beforeNow.isNotEmpty() && !isMaskedOrRestrictedText(beforeNow) && isWordChar(beforeNow.last())) {
+                " "
+            } else {
+                ""
+            }
             ic.commitText("$leadingSpace$word ", 1)
         }
+        shadowPreviousWord = word
+        shadowCurrentWord.clear()
         learnWord(word)
+        BornoVoiceApplication.container(this).dataBackupManager.triggerSuggestionSaveAsync()
         updateAutoShiftAfterEdit()
         refreshSuggestionsUI()
     }
@@ -1260,22 +1425,42 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun refreshSuggestionsUI() {
         if (!::suggestionStripScroll.isInitialized) return
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
+        // Universal compatibility: never hide suggestions based on EditorInfo.inputType
         val shouldShow = !voiceBusy &&
             activePanel == ActivePanel.KEYBOARD &&
-            (currentSettings.showSuggestionStrip || composingBuffer.isNotEmpty())
+            (currentSettings.showSuggestionStrip ||
+                composingBuffer.isNotEmpty() ||
+                actionSuggestionWord != null ||
+                editingSuggestionOriginal != null)
 
         if (!shouldShow) {
             suggestionStripScroll.visibility = View.GONE
             return
         }
 
+        // Mode A: Inline Edit Suggestion Bar
+        val editingOriginal = editingSuggestionOriginal
+        if (editingOriginal != null) {
+            renderInlineSuggestionEditBar()
+            return
+        }
+
+        // Mode B: Inline Action Bar (Edit / Delete) after long-pressing a suggestion
+        val actionWord = actionSuggestionWord
+        if (actionWord != null) {
+            renderInlineSuggestionActionBar(actionWord)
+            return
+        }
+
+        // Mode C: Standard Real-time Suggestion Chips (tap to insert, long-press to Edit / Delete)
         val (currentWord, previousWord) = extractWordContextBeforeCursor()
-        val customDict = BornoVoiceApplication.container(this).userDictionary.words.value
+        val dictStore = BornoVoiceApplication.container(this).userDictionary
         val candidates = TextPredictionEngine.predict(
             currentWord = currentWord,
             previousWord = previousWord,
             language = currentSettings.activeLanguage,
-            customDictionary = customDict,
+            customDictionary = dictStore.words.value,
+            blockedWords = dictStore.deletedWords.value,
             maxResults = 4
         )
 
@@ -1312,10 +1497,144 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     marginEnd = dp(2)
                 }
                 setOnClickListener { applySuggestionCandidate(cand.text) }
+                setOnLongClickListener {
+                    feedbackHelper.triggerKeyFeedback(currentSettings)
+                    actionSuggestionWord = cand.text
+                    refreshSuggestionsUI()
+                    true
+                }
             }
             suggestionStripRow.addView(chip)
         }
         suggestionStripScroll.visibility = View.VISIBLE
+    }
+
+    private fun renderInlineSuggestionActionBar(word: String) {
+        suggestionStripRow.removeAllViews()
+
+        val label = TextView(this).apply {
+            text = "“$word”"
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(currentTheme.keyText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f)
+        }
+
+        val editBtn = createSuggestionActionPill(
+            label = "✎ Edit",
+            bgColor = currentTheme.accent.toInt(),
+            fgColor = contrastText(currentTheme.accent.toInt())
+        ) {
+            feedbackHelper.triggerKeyFeedback(currentSettings)
+            editingSuggestionOriginal = word
+            editingSuggestionBuffer.clear()
+            editingSuggestionBuffer.append(word)
+            actionSuggestionWord = null
+            refreshSuggestionsUI()
+        }
+
+        val deleteBtn = createSuggestionActionPill(
+            label = "🗑 Delete",
+            bgColor = 0xFFDC2626.toInt(),
+            fgColor = 0xFFFFFFFF.toInt()
+        ) {
+            feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
+            val container = BornoVoiceApplication.container(this)
+            container.userDictionary.deleteWord(word)
+            container.dataBackupManager.triggerSuggestionSaveAsync()
+            actionSuggestionWord = null
+            refreshSuggestionsUI()
+        }
+
+        val cancelBtn = createSuggestionActionPill(
+            label = "✕",
+            bgColor = currentTheme.functionalKeyBg.toInt(),
+            fgColor = currentTheme.keyText.toInt()
+        ) {
+            actionSuggestionWord = null
+            refreshSuggestionsUI()
+        }
+
+        suggestionStripRow.addView(label)
+        suggestionStripRow.addView(editBtn)
+        suggestionStripRow.addView(deleteBtn)
+        suggestionStripRow.addView(cancelBtn)
+        suggestionStripScroll.visibility = View.VISIBLE
+    }
+
+    private fun renderInlineSuggestionEditBar() {
+        suggestionStripRow.removeAllViews()
+
+        val bufferDisplay = TextView(this).apply {
+            val currentText = editingSuggestionBuffer.toString()
+            text = if (currentText.isEmpty()) "✎ Type word…" else "✎ $currentText|"
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+            setTextColor(currentTheme.keyText.toInt())
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            background = rounded(
+                fill = currentTheme.keyBg.toInt(),
+                radiusDp = 8f,
+                stroke = currentTheme.accent.toInt()
+            )
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1f
+            ).apply { marginEnd = dp(4) }
+        }
+
+        val saveBtn = createSuggestionActionPill(
+            label = "✓ Save",
+            bgColor = currentTheme.accent.toInt(),
+            fgColor = contrastText(currentTheme.accent.toInt())
+        ) {
+            saveInlineEditedSuggestion()
+        }
+
+        val cancelBtn = createSuggestionActionPill(
+            label = "✕",
+            bgColor = currentTheme.functionalKeyBg.toInt(),
+            fgColor = currentTheme.keyText.toInt()
+        ) {
+            cancelInlineSuggestionEdit()
+        }
+
+        suggestionStripRow.addView(bufferDisplay)
+        suggestionStripRow.addView(saveBtn)
+        suggestionStripRow.addView(cancelBtn)
+        suggestionStripScroll.visibility = View.VISIBLE
+    }
+
+    private fun createSuggestionActionPill(
+        label: String,
+        bgColor: Int,
+        fgColor: Int,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(fgColor)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = rounded(bgColor, 8f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                marginStart = dp(3)
+            }
+            setOnClickListener { onClick() }
+        }
     }
 
     private fun updateAutoShiftAfterEdit() {
@@ -1377,15 +1696,40 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun startVoiceListening(mode: VoiceMode) {
         val container = BornoVoiceApplication.container(this)
-        sessionController.startListening(
+        activeVoiceHasComposing = false
+        sessionController.startContinuousListening(
             mode = mode,
             settingsProvider = { container.settingsRepository.currentSettings() },
-            onResult = { result ->
+            onPartialResult = { partial ->
+                val ic = currentInputConnection ?: return@startContinuousListening
+                if (partial.isBlank()) {
+                    if (activeVoiceHasComposing) {
+                        ic.setComposingText("", 1)
+                        ic.finishComposingText()
+                        activeVoiceHasComposing = false
+                    }
+                } else {
+                    val before = if (!activeVoiceHasComposing) {
+                        ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                    } else {
+                        ""
+                    }
+                    val spacer = if (!activeVoiceHasComposing && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+                    ic.setComposingText(spacer + partial, 1)
+                    activeVoiceHasComposing = true
+                }
+            },
+            onSegmentResult = { result ->
                 val ic = currentInputConnection
                 if (ic != null) {
-                    val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-                    val spacer = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
-                    ic.commitText(spacer + result.formattedText, 1)
+                    val before = if (!activeVoiceHasComposing) {
+                        ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                    } else {
+                        ""
+                    }
+                    val spacer = if (!activeVoiceHasComposing && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+                    ic.commitText("$spacer${result.formattedText} ", 1)
+                    activeVoiceHasComposing = false
                 }
                 serviceScope.launch {
                     val settings = container.settingsRepository.currentSettings()
@@ -1396,6 +1740,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 }
             },
             onError = { msg ->
+                if (activeVoiceHasComposing) {
+                    currentInputConnection?.finishComposingText()
+                    activeVoiceHasComposing = false
+                }
                 showInlineVoiceError(msg)
             }
         )
@@ -1564,12 +1912,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     },
                     onTogglePin = { item ->
                         container.clipboardHistory.togglePin(item.id)
+                        container.dataBackupManager.triggerClipboardSaveAsync()
                     },
                     onDelete = { item ->
                         container.clipboardHistory.deleteClip(item.id)
+                        container.dataBackupManager.triggerClipboardSaveAsync()
                     },
                     onClearUnpinned = {
                         container.clipboardHistory.clearUnpinned()
+                        container.dataBackupManager.triggerClipboardSaveAsync()
                     },
                     onClose = {
                         activePanel = ActivePanel.KEYBOARD

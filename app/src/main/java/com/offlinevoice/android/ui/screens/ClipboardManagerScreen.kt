@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -23,6 +24,9 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,21 +50,41 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.offlinevoice.core.keyboard.ClipboardItem
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ClipboardManagerScreen(
     items: List<ClipboardItem>,
+    clipboardFilePath: String,
+    lastAutoSaveMs: Long?,
+    isBackupBusy: Boolean,
+    backupMessage: String?,
+    backupSucceeded: Boolean,
     onAddManualClip: (String) -> Unit,
     onTogglePin: (String) -> Unit,
     onCopyClip: (String) -> Unit,
     onDeleteClip: (String) -> Unit,
     onClearUnpinned: () -> Unit,
+    onSaveBackupNow: () -> Unit,
+    onRestoreFromFolder: () -> Unit,
+    onImportJsonFile: () -> Unit,
     onNavigateBack: (() -> Unit)? = null
 ) {
     if (onNavigateBack != null) {
         BackHandler(onBack = onNavigateBack)
     }
     var draftClip by remember { mutableStateOf("") }
+    val pinnedCount = remember(items) { items.count { it.isPinned } }
+    val autoSaveLabel = remember(lastAutoSaveMs) {
+        if (lastAutoSaveMs == null) {
+            "Auto-saves every 5 min"
+        } else {
+            val formatted = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(lastAutoSaveMs))
+            "Auto-saved $formatted · every 5 min"
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -107,7 +131,7 @@ fun ClipboardManagerScreen(
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "${items.size} / 50 saved · Pin addresses, emails, or UPI IDs",
+                                text = "$pinnedCount pinned · ${items.size} total · Unlimited pins",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -123,6 +147,122 @@ fun ClipboardManagerScreen(
                         Icon(Icons.Filled.DeleteSweep, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Clear")
+                    }
+                }
+            }
+
+            // Dedicated BornoVoice/Clipboard/ JSON Backup & Restore Card
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "BornoVoice/Clipboard/ JSON",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = autoSaveLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = clipboardFilePath,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onSaveBackupNow,
+                                enabled = !isBackupBusy,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_save_clipboard_json")
+                            ) {
+                                Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Save Now", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = onRestoreFromFolder,
+                                enabled = !isBackupBusy,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("btn_restore_clipboard_json")
+                            ) {
+                                Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text("Restore", maxLines = 1)
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = onImportJsonFile,
+                            enabled = !isBackupBusy,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("btn_import_clipboard_json")
+                        ) {
+                            Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Import External Clipboard .json")
+                        }
+
+                        if (!backupMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = MaterialTheme.shapes.small,
+                                color = if (backupSucceeded) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("clipboard_backup_status")
+                            ) {
+                                Text(
+                                    text = backupMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (backupSucceeded) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    },
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -182,7 +322,7 @@ fun ClipboardManagerScreen(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Anything you copy on your phone or add above will be stored offline here and inside the keyboard's Clipboard panel.",
+                                text = "Pin unlimited snippets and back them up automatically to BornoVoice/Clipboard/.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

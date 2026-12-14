@@ -60,8 +60,9 @@ object KeyboardOverlayPanels {
             ).apply { bottomMargin = dp(context, 6) }
         }
 
+        val pinnedCount = items.count { it.isPinned }
         val title = TextView(context).apply {
-            text = "Clipboard (${items.size}/50)"
+            text = if (pinnedCount > 0) "Clipboard ($pinnedCount📌 · ${items.size})" else "Clipboard (${items.size})"
             setTextColor(theme.keyText.toInt())
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.DEFAULT_BOLD

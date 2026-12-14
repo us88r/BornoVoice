@@ -35,7 +35,8 @@ enum class SettingsSection(val title: String) {
     LANGUAGES("Languages"),
     PREFERENCES("Preferences"),
     THEMES("Theme"),
-    CLIPBOARD("Clipboard")
+    CLIPBOARD("Clipboard"),
+    SUGGESTIONS("Suggestions")
 }
 
 data class VoiceWorkspaceUiState(
@@ -44,15 +45,22 @@ data class VoiceWorkspaceUiState(
     val settings: VoiceSettings = VoiceSettings(),
     val keyboardSettings: KeyboardSettings = KeyboardSettings(),
     val clipboardItems: List<ClipboardItem> = emptyList(),
+    val learnedWords: Map<String, Int> = emptyMap(),
     val customDictionaryCount: Int = 0,
+    val deletedWordsCount: Int = 0,
     val systemStatus: SystemIntegrationStatus,
     val sessionState: VoiceSessionState = VoiceSessionState.Idle,
     val testPadText: String = "",
     val lastInferenceInfo: String? = null,
-    val isBackupBusy: Boolean = false,
-    val lastBackupMessage: String? = null,
-    val lastBackupFilePath: String? = null,
-    val lastBackupSucceeded: Boolean = true,
+    val clipboardFilePath: String = "",
+    val suggestionFilePath: String = "",
+    val lastAutoSaveMs: Long? = null,
+    val isClipboardBackupBusy: Boolean = false,
+    val clipboardBackupMessage: String? = null,
+    val clipboardBackupSucceeded: Boolean = true,
+    val isSuggestionBackupBusy: Boolean = false,
+    val suggestionBackupMessage: String? = null,
+    val suggestionBackupSucceeded: Boolean = true,
     val feedbackBanner: String? = null
 )
 
@@ -66,13 +74,21 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         scope = viewModelScope
     )
 
+    // Tracks committed test pad text during continuous live streaming so partial text updates cleanly
+    private var liveCommittedPadPrefix: String = ""
+
     private val _uiState = MutableStateFlow(
         VoiceWorkspaceUiState(
             selectedTab = WorkspaceTab.HOME,
             keyboardSettings = container.keyboardPreferences.settings.value,
             clipboardItems = container.clipboardHistory.items.value,
+            learnedWords = container.userDictionary.words.value,
             customDictionaryCount = container.userDictionary.words.value.size,
-            systemStatus = SystemStatusChecker.check(appContext)
+            deletedWordsCount = container.userDictionary.deletedWords.value.size,
+            systemStatus = SystemStatusChecker.check(appContext),
+            clipboardFilePath = container.dataBackupManager.clipboardFilePath,
+            suggestionFilePath = container.dataBackupManager.suggestionFilePath,
+            lastAutoSaveMs = container.dataBackupManager.lastAutoSaveMs.value
         )
     )
     val uiState: StateFlow<VoiceWorkspaceUiState> = _uiState.asStateFlow()
@@ -99,8 +115,21 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             }
         }
         viewModelScope.launch {
-            container.userDictionary.words.collect { dict ->
-                _uiState.update { it.copy(customDictionaryCount = dict.size) }
+            combine(
+                container.userDictionary.words,
+                container.userDictionary.deletedWords,
+                container.dataBackupManager.lastAutoSaveMs
+            ) { dict, deleted, autoSaveMs ->
+                Triple(dict, deleted, autoSaveMs)
+            }.collect { (dict, deleted, autoSaveMs) ->
+                _uiState.update {
+                    it.copy(
+                        learnedWords = dict,
+                        customDictionaryCount = dict.size,
+                        deletedWordsCount = deleted.size,
+                        lastAutoSaveMs = autoSaveMs
+                    )
+                }
             }
         }
     }
@@ -150,7 +179,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     // -------------------------------------------------------------------------
-    // Voice Test Pad & Native Speech Recognition
+    // Continuous Live Voice Typing (Bangla & English)
     // -------------------------------------------------------------------------
 
     fun onMicButtonPressed(mode: VoiceMode) {
@@ -164,7 +193,9 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                     startVoiceCapture(mode)
                 }
             }
-            is VoiceSessionState.Processing -> Unit
+            is VoiceSessionState.Processing -> {
+                speechController.stopListening()
+            }
             is VoiceSessionState.Idle,
             is VoiceSessionState.Error -> {
                 speechController.clearError()
@@ -175,37 +206,50 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun cancelListening() {
         speechController.cancel()
+        _uiState.update { it.copy(testPadText = liveCommittedPadPrefix) }
     }
 
     private fun startVoiceCapture(mode: VoiceMode) {
-        speechController.startListening(
+        liveCommittedPadPrefix = _uiState.value.testPadText
+        speechController.startContinuousListening(
             mode = mode,
             settingsProvider = { _uiState.value.settings },
-            onResult = { result ->
-                val settings = _uiState.value.settings
+            onPartialResult = { partial ->
                 _uiState.update { prev ->
-                    val existing = prev.testPadText
-                    val spacer = if (existing.isNotEmpty() && !existing.last().isWhitespace()) " " else ""
-                    val updatedText = existing + spacer + result.formattedText
+                    if (partial.isBlank()) {
+                        prev.copy(testPadText = liveCommittedPadPrefix)
+                    } else {
+                        val spacer = if (liveCommittedPadPrefix.isNotEmpty() && !liveCommittedPadPrefix.last().isWhitespace()) " " else ""
+                        prev.copy(testPadText = liveCommittedPadPrefix + spacer + partial)
+                    }
+                }
+            },
+            onSegmentResult = { result ->
+                val settings = _uiState.value.settings
+                val spacer = if (liveCommittedPadPrefix.isNotEmpty() && !liveCommittedPadPrefix.last().isWhitespace()) " " else ""
+                liveCommittedPadPrefix = liveCommittedPadPrefix + spacer + result.formattedText
+                _uiState.update { prev ->
                     prev.copy(
-                        testPadText = updatedText,
-                        lastInferenceInfo = "${result.mode.shortLabel} · ${result.inferenceDurationMs} ms"
+                        testPadText = liveCommittedPadPrefix,
+                        lastInferenceInfo = "${result.mode.shortLabel} · Live (${result.inferenceDurationMs} ms)"
                     )
                 }
                 if (settings.autoCopyToClipboard) {
                     ClipboardHelper.copyText(appContext, "BornoVoice", result.formattedText)
                     container.clipboardHistory.addClip(result.formattedText)
-                    _uiState.update { it.copy(feedbackBanner = "Copied voice result to clipboard.") }
+                    container.dataBackupManager.triggerClipboardSaveAsync()
                 }
             }
         )
     }
 
     fun updateTestPadText(newText: String) {
+        liveCommittedPadPrefix = newText
         _uiState.update { it.copy(testPadText = newText) }
     }
 
     fun clearTestPad() {
+        liveCommittedPadPrefix = ""
         _uiState.update { it.copy(testPadText = "", lastInferenceInfo = null) }
     }
 
@@ -214,11 +258,12 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         if (text.isBlank()) return
         ClipboardHelper.copyText(appContext, "BornoVoice Test Pad", text)
         container.clipboardHistory.addClip(text)
+        container.dataBackupManager.triggerClipboardSaveAsync()
         _uiState.update { it.copy(feedbackBanner = "Test Pad text copied & saved to Clipboard.") }
     }
 
     // -------------------------------------------------------------------------
-    // Offline Voice Formatting Settings
+    // Voice Formatting Settings
     // -------------------------------------------------------------------------
 
     fun setAutoPunctuation(enabled: Boolean) {
@@ -292,7 +337,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     // -------------------------------------------------------------------------
-    // Clipboard Manager Actions
+    // Clipboard Manager & Dedicated BornoVoice/Clipboard/ JSON Backup
     // -------------------------------------------------------------------------
 
     fun syncClipboard() {
@@ -302,23 +347,138 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     fun addManualClip(text: String) {
         if (text.isBlank()) return
         container.clipboardHistory.addClip(text)
+        container.dataBackupManager.triggerClipboardSaveAsync()
     }
 
     fun togglePinClip(id: String) {
         container.clipboardHistory.togglePin(id)
+        container.dataBackupManager.triggerClipboardSaveAsync()
     }
 
     fun deleteClip(id: String) {
         container.clipboardHistory.deleteClip(id)
+        container.dataBackupManager.triggerClipboardSaveAsync()
     }
 
     fun clearUnpinnedClips() {
         container.clipboardHistory.clearUnpinned()
+        container.dataBackupManager.triggerClipboardSaveAsync()
     }
 
     fun copyClipToSystem(text: String) {
         ClipboardHelper.copyText(appContext, "BornoVoice Clip", text)
         _uiState.update { it.copy(feedbackBanner = "Clip copied to clipboard.") }
+    }
+
+    fun saveClipboardBackup() {
+        if (_uiState.value.isClipboardBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClipboardBackupBusy = true, clipboardBackupMessage = null) }
+            val result = container.dataBackupManager.saveClipboardNow()
+            _uiState.update {
+                it.copy(
+                    isClipboardBackupBusy = false,
+                    clipboardBackupSucceeded = result.success,
+                    clipboardBackupMessage = result.message
+                )
+            }
+        }
+    }
+
+    fun restoreClipboardFromFolder() {
+        if (_uiState.value.isClipboardBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClipboardBackupBusy = true, clipboardBackupMessage = null) }
+            val result = container.dataBackupManager.restoreClipboardFromFolder()
+            _uiState.update {
+                it.copy(
+                    isClipboardBackupBusy = false,
+                    clipboardBackupSucceeded = result.success,
+                    clipboardBackupMessage = result.message
+                )
+            }
+        }
+    }
+
+    fun restoreClipboardFromUri(uri: Uri) {
+        if (_uiState.value.isClipboardBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isClipboardBackupBusy = true, clipboardBackupMessage = null) }
+            val result = container.dataBackupManager.restoreClipboardFromUri(uri)
+            _uiState.update {
+                it.copy(
+                    isClipboardBackupBusy = false,
+                    clipboardBackupSucceeded = result.success,
+                    clipboardBackupMessage = result.message
+                )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Learned Suggestions & Dedicated BornoVoice/Suggestion/ JSON Backup
+    // -------------------------------------------------------------------------
+
+    fun addOrUpdateLearnedWord(word: String) {
+        if (container.userDictionary.addOrUpdateWord(word)) {
+            container.dataBackupManager.triggerSuggestionSaveAsync()
+        }
+    }
+
+    fun editLearnedWord(oldWord: String, newWord: String) {
+        if (container.userDictionary.editWord(oldWord, newWord)) {
+            container.dataBackupManager.triggerSuggestionSaveAsync()
+        }
+    }
+
+    fun deleteLearnedWord(word: String) {
+        container.userDictionary.deleteWord(word)
+        container.dataBackupManager.triggerSuggestionSaveAsync()
+    }
+
+    fun saveSuggestionsBackup() {
+        if (_uiState.value.isSuggestionBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSuggestionBackupBusy = true, suggestionBackupMessage = null) }
+            val result = container.dataBackupManager.saveSuggestionsNow()
+            _uiState.update {
+                it.copy(
+                    isSuggestionBackupBusy = false,
+                    suggestionBackupSucceeded = result.success,
+                    suggestionBackupMessage = result.message
+                )
+            }
+        }
+    }
+
+    fun restoreSuggestionsFromFolder() {
+        if (_uiState.value.isSuggestionBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSuggestionBackupBusy = true, suggestionBackupMessage = null) }
+            val result = container.dataBackupManager.restoreSuggestionsFromFolder()
+            _uiState.update {
+                it.copy(
+                    isSuggestionBackupBusy = false,
+                    suggestionBackupSucceeded = result.success,
+                    suggestionBackupMessage = result.message
+                )
+            }
+        }
+    }
+
+    fun restoreSuggestionsFromUri(uri: Uri) {
+        if (_uiState.value.isSuggestionBackupBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSuggestionBackupBusy = true, suggestionBackupMessage = null) }
+            val result = container.dataBackupManager.restoreSuggestionsFromUri(uri)
+            _uiState.update {
+                it.copy(
+                    isSuggestionBackupBusy = false,
+                    suggestionBackupSucceeded = result.success,
+                    suggestionBackupMessage = result.message
+                )
+            }
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -410,42 +570,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun resetKeyboardPositionAndSize() {
         container.keyboardPreferences.resetPositionAndSize()
-    }
-
-    // -------------------------------------------------------------------------
-    // JSON Backup & Restore (SAF)
-    // -------------------------------------------------------------------------
-
-    fun exportBackupToUri(uri: Uri) {
-        if (_uiState.value.isBackupBusy) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBackupBusy = true, lastBackupMessage = null) }
-            val result = container.backupManager.exportToUri(uri)
-            _uiState.update {
-                it.copy(
-                    isBackupBusy = false,
-                    lastBackupSucceeded = result.success,
-                    lastBackupMessage = result.message,
-                    lastBackupFilePath = result.filePathDisplay
-                )
-            }
-        }
-    }
-
-    fun importBackupFromUri(uri: Uri) {
-        if (_uiState.value.isBackupBusy) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBackupBusy = true, lastBackupMessage = null) }
-            val result = container.backupManager.importFromUri(uri)
-            _uiState.update {
-                it.copy(
-                    isBackupBusy = false,
-                    lastBackupSucceeded = result.success,
-                    lastBackupMessage = result.message,
-                    lastBackupFilePath = result.filePathDisplay
-                )
-            }
-        }
     }
 
     fun toggleLanguageEnabled(language: KeyboardLanguageId, enabled: Boolean) {

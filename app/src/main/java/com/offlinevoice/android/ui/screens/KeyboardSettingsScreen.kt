@@ -25,13 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ContentPaste
-import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -63,20 +61,15 @@ import com.offlinevoice.core.keyboard.OneHandedMode
  * - Languages (dedicated sub-screen)
  * - Preferences (dedicated sub-screen for typing, key display, feedback, gestures & layout)
  * - Theme (opens 105-theme gallery & key style editor)
- * - Clipboard (opens 50-item offline clipboard manager)
+ * - Clipboard (unlimited pins & BornoVoice/Clipboard/ JSON backup)
+ * - Suggestions & Dictionary (learned words & BornoVoice/Suggestion/ JSON backup)
  */
 @Composable
 fun KeyboardSettingsMenuScreen(
     keyboardSettings: KeyboardSettings,
     clipboardCount: Int,
     customDictionaryCount: Int,
-    isBackupBusy: Boolean,
-    lastBackupMessage: String?,
-    lastBackupFilePath: String?,
-    lastBackupSucceeded: Boolean,
-    onOpenSection: (SettingsSection) -> Unit,
-    onExportBackupJson: () -> Unit,
-    onImportBackupJson: () -> Unit
+    onOpenSection: (SettingsSection) -> Unit
 ) {
     val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
 
@@ -148,115 +141,21 @@ fun KeyboardSettingsMenuScreen(
                     SettingsMenuRow(
                         icon = Icons.Filled.ContentPaste,
                         title = "Clipboard",
-                        subtitle = "$clipboardCount saved clip(s) · Pin & manage offline history",
+                        subtitle = "$clipboardCount saved clip(s) · Unlimited pins & JSON backup",
                         tag = "kb_menu_clipboard",
                         onClick = { onOpenSection(SettingsSection.CLIPBOARD) }
                     )
-                }
-            }
-
-            // Backup & Restore (.json) Card
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Backup & Restore (.json)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
                     )
-                    Text(
-                        text = "Save or restore all keyboard preferences, $customDictionaryCount learned word(s), and $clipboardCount clipboard item(s) locally as a .json file.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Spellcheck,
+                        title = "Suggestions & Dictionary",
+                        subtitle = "$customDictionaryCount learned word(s) · Edit, delete & JSON backup",
+                        tag = "kb_menu_suggestions",
+                        onClick = { onOpenSection(SettingsSection.SUGGESTIONS) }
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = onExportBackupJson,
-                            enabled = !isBackupBusy,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("btn_export_backup_json")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text("Export Backup (.json)")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onImportBackupJson,
-                        enabled = !isBackupBusy,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("btn_import_backup_json")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.UploadFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Import / Restore (.json)")
-                    }
-
-                    if (!lastBackupMessage.isNullOrBlank()) {
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("backup_result_card"),
-                            shape = MaterialTheme.shapes.medium,
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (lastBackupSucceeded) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.errorContainer
-                                }
-                            )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = lastBackupMessage,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (lastBackupSucceeded) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    }
-                                )
-                                if (!lastBackupFilePath.isNullOrBlank()) {
-                                    Text(
-                                        text = "Path: $lastBackupFilePath",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (lastBackupSucceeded) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onErrorContainer
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
             }
 

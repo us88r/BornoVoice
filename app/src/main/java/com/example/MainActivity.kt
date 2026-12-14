@@ -43,7 +43,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.BornoVoiceTheme
-import com.offlinevoice.android.data.KeyboardBackupManager
 import com.offlinevoice.android.ui.SettingsSection
 import com.offlinevoice.android.ui.VoiceWorkspaceViewModel
 import com.offlinevoice.android.ui.WorkspaceTab
@@ -51,6 +50,7 @@ import com.offlinevoice.android.ui.screens.ClipboardManagerScreen
 import com.offlinevoice.android.ui.screens.KeyboardLanguagesScreen
 import com.offlinevoice.android.ui.screens.KeyboardPreferencesScreen
 import com.offlinevoice.android.ui.screens.KeyboardSettingsMenuScreen
+import com.offlinevoice.android.ui.screens.SuggestionsManagerScreen
 import com.offlinevoice.android.ui.screens.ThemeGalleryScreen
 import com.offlinevoice.android.ui.screens.VoiceHomeScreen
 import com.offlinevoice.android.util.SystemStatusChecker
@@ -134,20 +134,20 @@ private fun BornoVoiceRoot(
         }
     }
 
-    // Zero-permission Storage Access Framework launchers for JSON Backup & Restore
-    val exportBackupLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            viewModel.exportBackupToUri(uri)
-        }
-    }
-
-    val importBackupLauncher = rememberLauncherForActivityResult(
+    // Zero-permission Storage Access Framework launchers for dedicated Clipboard & Suggestions JSON import
+    val importClipboardJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.importBackupFromUri(uri)
+            viewModel.restoreClipboardFromUri(uri)
+        }
+    }
+
+    val importSuggestionsJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.restoreSuggestionsFromUri(uri)
         }
     }
 
@@ -243,17 +243,7 @@ private fun BornoVoiceRoot(
                                 keyboardSettings = uiState.keyboardSettings,
                                 clipboardCount = uiState.clipboardItems.size,
                                 customDictionaryCount = uiState.customDictionaryCount,
-                                isBackupBusy = uiState.isBackupBusy,
-                                lastBackupMessage = uiState.lastBackupMessage,
-                                lastBackupFilePath = uiState.lastBackupFilePath,
-                                lastBackupSucceeded = uiState.lastBackupSucceeded,
-                                onOpenSection = viewModel::openSettingsSection,
-                                onExportBackupJson = {
-                                    exportBackupLauncher.launch(KeyboardBackupManager.DEFAULT_BACKUP_FILENAME)
-                                },
-                                onImportBackupJson = {
-                                    importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                                }
+                                onOpenSection = viewModel::openSettingsSection
                             )
                         }
 
@@ -317,11 +307,41 @@ private fun BornoVoiceRoot(
                         SettingsSection.CLIPBOARD -> {
                             ClipboardManagerScreen(
                                 items = uiState.clipboardItems,
+                                clipboardFilePath = uiState.clipboardFilePath,
+                                lastAutoSaveMs = uiState.lastAutoSaveMs,
+                                isBackupBusy = uiState.isClipboardBackupBusy,
+                                backupMessage = uiState.clipboardBackupMessage,
+                                backupSucceeded = uiState.clipboardBackupSucceeded,
                                 onAddManualClip = viewModel::addManualClip,
                                 onTogglePin = viewModel::togglePinClip,
                                 onCopyClip = viewModel::copyClipToSystem,
                                 onDeleteClip = viewModel::deleteClip,
                                 onClearUnpinned = viewModel::clearUnpinnedClips,
+                                onSaveBackupNow = viewModel::saveClipboardBackup,
+                                onRestoreFromFolder = viewModel::restoreClipboardFromFolder,
+                                onImportJsonFile = {
+                                    importClipboardJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                onNavigateBack = viewModel::navigateBackFromSettingsSection
+                            )
+                        }
+
+                        SettingsSection.SUGGESTIONS -> {
+                            SuggestionsManagerScreen(
+                                learnedWords = uiState.learnedWords,
+                                suggestionFilePath = uiState.suggestionFilePath,
+                                lastAutoSaveMs = uiState.lastAutoSaveMs,
+                                isBackupBusy = uiState.isSuggestionBackupBusy,
+                                backupMessage = uiState.suggestionBackupMessage,
+                                backupSucceeded = uiState.suggestionBackupSucceeded,
+                                onAddWord = viewModel::addOrUpdateLearnedWord,
+                                onEditWord = viewModel::editLearnedWord,
+                                onDeleteWord = viewModel::deleteLearnedWord,
+                                onSaveBackupNow = viewModel::saveSuggestionsBackup,
+                                onRestoreFromFolder = viewModel::restoreSuggestionsFromFolder,
+                                onImportJsonFile = {
+                                    importSuggestionsJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
                                 onNavigateBack = viewModel::navigateBackFromSettingsSection
                             )
                         }

@@ -251,6 +251,7 @@ object TextPredictionEngine {
         previousWord: String,
         language: KeyboardLanguageId,
         customDictionary: Map<String, Int> = emptyMap(),
+        blockedWords: Set<String> = emptySet(),
         maxResults: Int = 4
     ): List<PredictionCandidate> {
         val isBangla = language == KeyboardLanguageId.BN_PROBHAT || language == KeyboardLanguageId.BN_AVRO
@@ -258,7 +259,7 @@ object TextPredictionEngine {
         val cleanPrev = previousWord.trim()
 
         if (cleanCurrent.isEmpty()) {
-            return predictNextWords(cleanPrev, isBangla, customDictionary, maxResults)
+            return predictNextWords(cleanPrev, isBangla, customDictionary, blockedWords, maxResults)
         }
 
         // Phonetic Bangla (Avro) uses PhoneticEngine first, enriched with Bangla lexicon + custom dictionary
@@ -267,7 +268,9 @@ object TextPredictionEngine {
             val primaryBangla = phonetic.firstOrNull().orEmpty()
             val results = LinkedHashMap<String, PredictionCandidate>()
             for (word in phonetic) {
-                results.putIfAbsent(word, PredictionCandidate(text = word))
+                if (!isBlocked(word, blockedWords)) {
+                    results.putIfAbsent(word, PredictionCandidate(text = word))
+                }
             }
             if (primaryBangla.isNotEmpty()) {
                 val banglaCompletions = findPrefixAndFuzzy(
@@ -275,6 +278,7 @@ object TextPredictionEngine {
                     lexicon = banglaCommonWords,
                     typos = banglaTypos,
                     customDictionary = customDictionary,
+                    blockedWords = blockedWords,
                     caseSensitive = true,
                     limit = maxResults
                 )
@@ -288,6 +292,7 @@ object TextPredictionEngine {
         // Other phonetic modes (Hindi / Japanese)
         if (language.isPhonetic && cleanCurrent.all { it.isLetter() && it.code < 128 }) {
             return PhoneticEngine.suggest(cleanCurrent, language)
+                .filterNot { isBlocked(it, blockedWords) }
                 .take(maxResults)
                 .map { PredictionCandidate(text = it) }
         }
@@ -302,15 +307,23 @@ object TextPredictionEngine {
             lexicon = lexicon,
             typos = typos,
             customDictionary = customDictionary,
+            blockedWords = blockedWords,
             caseSensitive = useBangla,
             limit = maxResults
         )
+    }
+
+    private fun isBlocked(word: String, blockedWords: Set<String>): Boolean {
+        if (blockedWords.isEmpty()) return false
+        val key = if (word.all { it.code < 128 }) word.lowercase() else word
+        return key in blockedWords || word in blockedWords
     }
 
     private fun predictNextWords(
         previousWord: String,
         isBangla: Boolean,
         customDictionary: Map<String, Int>,
+        blockedWords: Set<String>,
         maxResults: Int
     ): List<PredictionCandidate> {
         val results = LinkedHashMap<String, PredictionCandidate>()
@@ -321,7 +334,9 @@ object TextPredictionEngine {
             val key = if (useBangla) previousWord else previousWord.lowercase()
             val bigramMap = if (useBangla) banglaBigrams else englishBigrams
             bigramMap[key]?.forEach { next ->
-                results.putIfAbsent(next, PredictionCandidate(text = next, isNextWord = true))
+                if (!isBlocked(next, blockedWords)) {
+                    results.putIfAbsent(next, PredictionCandidate(text = next, isNextWord = true))
+                }
             }
         }
 
@@ -334,7 +349,7 @@ object TextPredictionEngine {
             }
             .sortedByDescending { it.value }
             .map { it.key }
-            .filterNot { it.equals(previousWord, ignoreCase = !useBangla) }
+            .filterNot { it.equals(previousWord, ignoreCase = !useBangla) || isBlocked(it, blockedWords) }
             .take(maxResults)
 
         for (word in learnedMatches) {
@@ -346,7 +361,9 @@ object TextPredictionEngine {
         val starters = if (useBangla) defaultBanglaStarters else defaultEnglishStarters
         for (starter in starters) {
             if (results.size >= maxResults) break
-            results.putIfAbsent(starter, PredictionCandidate(text = starter, isNextWord = true))
+            if (!isBlocked(starter, blockedWords)) {
+                results.putIfAbsent(starter, PredictionCandidate(text = starter, isNextWord = true))
+            }
         }
 
         return results.values.take(maxResults)
@@ -357,6 +374,7 @@ object TextPredictionEngine {
         lexicon: List<String>,
         typos: Map<String, String>,
         customDictionary: Map<String, Int>,
+        blockedWords: Set<String>,
         caseSensitive: Boolean,
         limit: Int
     ): List<PredictionCandidate> {
@@ -377,16 +395,19 @@ object TextPredictionEngine {
 
         // 1. Direct typo auto-correction (highest priority)
         typos[qNorm]?.let { fixed ->
-            val styled = applyCase(fixed)
-            ordered.putIfAbsent(styled, PredictionCandidate(text = styled, isAutoCorrection = true))
+            if (!isBlocked(fixed, blockedWords)) {
+                val styled = applyCase(fixed)
+                ordered.putIfAbsent(styled, PredictionCandidate(text = styled, isAutoCorrection = true))
+            }
         }
 
         // 2. Custom user dictionary prefix matches (sorted by frequency)
         customDictionary.entries
             .asSequence()
             .filter { (word, _) ->
-                if (caseSensitive) word.startsWith(qNorm)
-                else word.lowercase().startsWith(qNorm)
+                !isBlocked(word, blockedWords) &&
+                    if (caseSensitive) word.startsWith(qNorm)
+                    else word.lowercase().startsWith(qNorm)
             }
             .sortedByDescending { it.value }
             .take(limit)
@@ -398,6 +419,7 @@ object TextPredictionEngine {
         // 3. Built-in lexicon exact & prefix matches
         for (word in lexicon) {
             if (ordered.size >= limit + 2) break
+            if (isBlocked(word, blockedWords)) continue
             val wNorm = if (caseSensitive) word else word.lowercase()
             if (wNorm.startsWith(qNorm)) {
                 val styled = applyCase(word)
@@ -410,6 +432,7 @@ object TextPredictionEngine {
             val maxDist = if (qNorm.length <= 4) 1 else 2
             val fuzzy = lexicon
                 .asSequence()
+                .filterNot { isBlocked(it, blockedWords) }
                 .filter { abs(it.length - qNorm.length) <= maxDist }
                 .map { word ->
                     val wNorm = if (caseSensitive) word else word.lowercase()

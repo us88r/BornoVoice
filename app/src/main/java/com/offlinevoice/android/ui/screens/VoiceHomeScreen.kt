@@ -337,7 +337,7 @@ private fun OfflineTestPadCard(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isBanglaListening) {
-                            "থামুন & টাইপ"
+                            "থামুন (Stop)"
                         } else {
                             stringResource(R.string.btn_bangla_speak)
                         },
@@ -376,7 +376,7 @@ private fun OfflineTestPadCard(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isEnglishListening) {
-                            "Stop & EN"
+                            "Stop Live EN"
                         } else {
                             stringResource(R.string.btn_english_translate)
                         },

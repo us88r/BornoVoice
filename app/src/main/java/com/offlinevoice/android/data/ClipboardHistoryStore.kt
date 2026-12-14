@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Local persistent clipboard history store holding up to 50 items with Pin/Lock support.
+ * Local persistent clipboard history store with UNLIMITED pinned items and up to 50 recent unpinned clips.
  * Actively monitors [ClipboardManager] and updates both the Main App and VoiceKeyboardIME.
  */
 class ClipboardHistoryStore(context: Context) {
@@ -21,7 +21,7 @@ class ClipboardHistoryStore(context: Context) {
         private const val TAG = "ClipboardHistoryStore"
         private const val PREFS_NAME = "borno_voice_clipboard_history"
         private const val KEY_ITEMS = "clipboard_items_json"
-        const val MAX_ITEMS = 50
+        const val MAX_UNPINNED_ITEMS = 50
     }
 
     private val appContext = context.applicationContext
@@ -74,7 +74,7 @@ class ClipboardHistoryStore(context: Context) {
             )
             current.add(0, newItem)
 
-            // Keep pinned items first, preserve up to MAX_ITEMS total
+            // Keep ALL pinned items (unlimited) first, followed by up to MAX_UNPINNED_ITEMS recent clips
             val sorted = sortAndTrim(current)
             persist(sorted)
         }
@@ -113,8 +113,8 @@ class ClipboardHistoryStore(context: Context) {
     private fun sortAndTrim(list: List<ClipboardItem>): List<ClipboardItem> {
         val pinned = list.filter { it.isPinned }.sortedByDescending { it.timestampMs }
         val unpinned = list.filterNot { it.isPinned }.sortedByDescending { it.timestampMs }
-        val allowedUnpinned = (MAX_ITEMS - pinned.size).coerceAtLeast(0)
-        return pinned + unpinned.take(allowedUnpinned)
+        // Unlimited pinned items are always preserved without any cap
+        return pinned + unpinned.take(MAX_UNPINNED_ITEMS)
     }
 
     private fun persist(list: List<ClipboardItem>) {

@@ -1,7 +1,9 @@
 package com.offlinevoice.core
 
 import com.offlinevoice.core.keyboard.BornoVoiceBackupPayload
+import com.offlinevoice.core.keyboard.ClipboardBackupData
 import com.offlinevoice.core.keyboard.ClipboardItem
+import com.offlinevoice.core.keyboard.DataFolderBackupCodecs
 import com.offlinevoice.core.keyboard.EmojiCatalog
 import com.offlinevoice.core.keyboard.EmojiSkinTone
 import com.offlinevoice.core.keyboard.KeyAction
@@ -13,6 +15,7 @@ import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SuggestionsBackupData
 import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
 import org.junit.Assert.assertEquals
@@ -307,5 +310,75 @@ class CoreVoicePipelineTest {
         assertEquals(0.45f, defaults.keyDesign.backgroundDimOpacity, 0.0001f)
         assertTrue(defaults.hasCustomPlacement)
         assertFalse(defaults.hasCustomResizeOrMove)
+    }
+
+    @Test
+    fun clipboardFolderBackupCodecRoundTripsUnlimitedPinnedItems() {
+        val pinnedItems = (1..75).map { idx ->
+            ClipboardItem(
+                id = "pin_$idx",
+                text = "Pinned note #$idx — বাংলা \"quote\"\nline2",
+                timestampMs = 1_734_100_000_000L + idx,
+                isPinned = true
+            )
+        }
+        val unpinnedItem = ClipboardItem(
+            id = "recent_1",
+            text = "Recent unpinned clip",
+            timestampMs = 1_734_100_001_000L,
+            isPinned = false
+        )
+        val original = ClipboardBackupData(
+            version = 1,
+            savedAtMs = 1_734_100_002_000L,
+            items = pinnedItems + unpinnedItem
+        )
+
+        val json = DataFolderBackupCodecs.encodeClipboard(original)
+        val restored = DataFolderBackupCodecs.decodeClipboard(json)
+
+        assertEquals(76, restored.items.size)
+        assertEquals(75, restored.items.count { it.isPinned })
+        assertEquals(original.items, restored.items)
+    }
+
+    @Test
+    fun suggestionsFolderBackupCodecAndBlockedWordsWorkTogether() {
+        val original = SuggestionsBackupData(
+            version = 1,
+            savedAtMs = 1_734_100_003_000L,
+            words = linkedMapOf(
+                "BornoVoice" to 18,
+                "বাংলাদেশ" to 25,
+                "customphrase" to 4
+            ),
+            deletedWords = setOf("morning", "আছেন")
+        )
+
+        val json = DataFolderBackupCodecs.encodeSuggestions(original)
+        val restored = DataFolderBackupCodecs.decodeSuggestions(json)
+
+        assertEquals(original.words, restored.words)
+        assertEquals(original.deletedWords, restored.deletedWords)
+
+        // Deleted English next-word must not reappear in suggestions
+        val enNext = TextPredictionEngine.predict(
+            currentWord = "",
+            previousWord = "good",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = restored.words,
+            blockedWords = restored.deletedWords
+        )
+        assertFalse(enNext.any { it.text.equals("morning", ignoreCase = true) })
+
+        // Deleted Bengali next-word must not reappear in suggestions
+        val bnNext = TextPredictionEngine.predict(
+            currentWord = "",
+            previousWord = "কেমন",
+            language = KeyboardLanguageId.BN_PROBHAT,
+            customDictionary = restored.words,
+            blockedWords = restored.deletedWords
+        )
+        assertFalse(bnNext.any { it.text == "আছেন" })
     }
 }
