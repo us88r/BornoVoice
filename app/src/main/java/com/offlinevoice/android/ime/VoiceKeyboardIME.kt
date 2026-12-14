@@ -2,6 +2,7 @@ package com.offlinevoice.android.ime
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -11,6 +12,7 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
@@ -134,11 +136,25 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreateInputView(): View {
-        rootLayout = LinearLayout(this).apply {
+        rootLayout = object : LinearLayout(this) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (isResizeModeActive && ::resizeOverlayView.isInitialized && resizeOverlayView.visibility == View.VISIBLE) {
+                    val copy = MotionEvent.obtain(ev)
+                    val offsetX = -(keyboardFrameWrapper.left + keyboardFrameWrapper.translationX + resizeOverlayView.left)
+                    val offsetY = -(keyboardFrameWrapper.top + keyboardFrameWrapper.translationY + resizeOverlayView.top)
+                    copy.offsetLocation(offsetX, offsetY)
+                    val handled = resizeOverlayView.dispatchTouchEvent(copy)
+                    copy.recycle()
+                    return handled
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             clipChildren = false
             clipToPadding = false
+            isMotionEventSplittingEnabled = false
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT
@@ -152,16 +168,28 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 val kbW = keyboardCardContainer.measuredWidth
                 val kbH = keyboardCardContainer.measuredHeight
                 if (::resizeOverlayView.isInitialized && resizeOverlayView.visibility != View.GONE) {
+                    val outset = resizeOverlayView.frameOutsetPx
                     resizeOverlayView.measure(
-                        MeasureSpec.makeMeasureSpec(kbW, MeasureSpec.EXACTLY),
-                        MeasureSpec.makeMeasureSpec(kbH, MeasureSpec.EXACTLY)
+                        MeasureSpec.makeMeasureSpec(kbW + outset * 2, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(kbH + outset * 2, MeasureSpec.EXACTLY)
                     )
                 }
                 setMeasuredDimension(kbW, kbH)
             }
+
+            override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+                val kbW = right - left
+                val kbH = bottom - top
+                keyboardCardContainer.layout(0, 0, kbW, kbH)
+                if (::resizeOverlayView.isInitialized && resizeOverlayView.visibility != View.GONE) {
+                    val outset = resizeOverlayView.frameOutsetPx
+                    resizeOverlayView.layout(-outset, -outset, kbW + outset, kbH + outset)
+                }
+            }
         }.apply {
             clipChildren = false
             clipToPadding = false
+            isMotionEventSplittingEnabled = false
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -424,7 +452,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             val navAndCutout = insets.getInsets(
                 WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            view.setPadding(navAndCutout.left, 0, navAndCutout.right, 0)
+            val topOverhang = if (isResizeModeActive) dp(14) else 0
+            view.setPadding(navAndCutout.left, topOverhang, navAndCutout.right, 0)
             val spacerParams = navBarSpacer.layoutParams
             if (spacerParams.height != navAndCutout.bottom) {
                 spacerParams.height = navAndCutout.bottom
@@ -444,6 +473,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         applyThemeStyling()
         observeSharedState()
         return rootLayout
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::rootLayout.isInitialized) {
+            applyThemeStyling()
+            keyboardCanvasView.applyState(currentSettings, currentLayer)
+            ViewCompat.requestApplyInsets(rootLayout)
+        }
     }
 
     override fun onWindowShown() {
@@ -477,7 +515,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             if (isResizeModeActive) {
-                val slop = dp(10)
+                val slop = resizeOverlayView.frameOutsetPx + dp(12)
                 floatingHitRect.inset(-slop, -slop)
                 val maxW = (decorView?.width ?: rootLayout.width).coerceAtLeast(1)
                 val maxH = (decorView?.height ?: rootLayout.height).coerceAtLeast(1)
@@ -608,6 +646,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val isCustomPlaced = currentSettings.hasCustomPlacement
         val useTransparentBackdrop = isCustomPlaced || isResizeModeActive
         rootLayout.setBackgroundColor(if (useTransparentBackdrop) Color.TRANSPARENT else currentTheme.bgStart.toInt())
+        val desiredTopPad = if (isResizeModeActive) dp(14) else 0
+        if (rootLayout.paddingTop != desiredTopPad) {
+            rootLayout.setPadding(rootLayout.paddingLeft, desiredTopPad, rootLayout.paddingRight, rootLayout.paddingBottom)
+        }
         topUtilityBar.setBackgroundColor(currentTheme.toolbarBg.toInt())
         suggestionStripScroll.setBackgroundColor(currentTheme.toolbarBg.toInt())
         navBarSpacer.setBackgroundColor(if (useTransparentBackdrop) Color.TRANSPARENT else currentTheme.bgEnd.toInt())
@@ -615,6 +657,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         applyKeyboardPlacementAndScaling()
 
         resizeOverlayView.setAccentColor(currentTheme.accent.toInt())
+        resizeOverlayView.setEdgeClearance(
+            isFullWidth = currentSettings.effectiveWidthFraction >= 0.995f,
+            isDockedBottom = currentSettings.floatingBottomLiftDp <= 0
+        )
         resizeOverlayView.visibility = if (isResizeModeActive) View.VISIBLE else View.GONE
 
         inlineVoiceBar.background = rounded(
@@ -657,9 +703,27 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
+    private fun computeMaxKeyboardHeightDp(): Int {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val screenHDp = resources.displayMetrics.heightPixels / density
+        return (screenHDp * KeyboardSettings.MAX_KEYBOARD_HEIGHT_SCREEN_FRACTION)
+            .toInt()
+            .coerceAtLeast(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP + 40)
+    }
+
+    private fun computeChromeHeightPx(barHeightPx: Int, suggestionHeightPx: Int): Int {
+        val topBarActual = topUtilityBar.height.takeIf { it > 0 } ?: (barHeightPx + dp(9))
+        val sugActual = if (suggestionStripScroll.visibility == View.VISIBLE) {
+            suggestionStripScroll.height.takeIf { it > 0 } ?: suggestionHeightPx
+        } else {
+            0
+        }
+        return topBarActual + sugActual
+    }
+
     private fun applyKeyboardPlacementAndScaling() {
         val displayW = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320))
-        val widthFrac = currentSettings.effectiveWidthFraction.coerceIn(0.68f, 1.0f)
+        val widthFrac = currentSettings.effectiveWidthFraction.coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
         val isNarrow = widthFrac < 0.995f
         val isCustomPlaced = currentSettings.hasCustomPlacement
 
@@ -688,8 +752,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         keyboardFrameWrapper.translationX = dp(currentSettings.floatingOffsetXDp).toFloat()
             .coerceIn(-maxShiftPx, maxShiftPx)
 
+        val safeLiftDp = currentSettings.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
         val liftParams = floatingLiftSpacer.layoutParams as LinearLayout.LayoutParams
-        val desiredLiftPx = dp(currentSettings.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP))
+        val desiredLiftPx = dp(safeLiftDp)
         if (liftParams.height != desiredLiftPx) {
             liftParams.height = desiredLiftPx
             floatingLiftSpacer.layoutParams = liftParams
@@ -710,6 +775,23 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             suggestionStripScroll.layoutParams = suggestionStripScroll.layoutParams.apply { height = suggestionHeightPx }
         }
 
+        // Apply exact persisted keyboardHeightDp (clamped to 180dp .. 55% screen height) across all layouts & orientations
+        val maxHeightDp = computeMaxKeyboardHeightDp()
+        if (currentSettings.keyboardHeightDp >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP) {
+            val clampedTotalHeightDp = currentSettings.keyboardHeightDp
+                .coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
+            val chromePx = computeChromeHeightPx(barHeightPx, suggestionHeightPx)
+            val canvasTargetPx = (dp(clampedTotalHeightDp) - chromePx).coerceAtLeast(dp(110))
+            keyboardCanvasView.setTargetCanvasHeightPx(canvasTargetPx)
+        } else {
+            keyboardCanvasView.setTargetCanvasHeightPx(0)
+        }
+
+        resizeOverlayView.setEdgeClearance(
+            isFullWidth = !isNarrow,
+            isDockedBottom = safeLiftDp <= 0
+        )
+
         listOf<View>(toolsTopBtn, clipboardTopBtn, emojiTopBtn, atSymbolTopBtn, settingsTopBtn).forEach { btn ->
             val lp = btn.layoutParams
             if (lp.width != iconPx || lp.height != iconPx) {
@@ -729,44 +811,74 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         capsLockTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, (10.5f * barScale).coerceAtLeast(9f))
     }
 
+    private fun persistCustomResizeBounds() {
+        val finalSettings = currentSettings
+        val safeW = finalSettings.effectiveWidthFraction
+        val safeLift = finalSettings.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
+        val isCustomPlaced = safeW < 0.995f || safeLift > 0 || finalSettings.floatingOffsetXDp != 0
+        BornoVoiceApplication.container(this).keyboardPreferences.updateSettings {
+            it.copy(
+                keyboardHeightDp = finalSettings.keyboardHeightDp,
+                customRowHeightDp = finalSettings.customRowHeightDp,
+                customWidthFraction = safeW,
+                floatingWidthFraction = safeW,
+                floatingOffsetXDp = finalSettings.floatingOffsetXDp,
+                floatingBottomLiftDp = safeLift,
+                oneHandedMode = OneHandedMode.OFF,
+                isFloatingMode = isCustomPlaced
+            )
+        }
+    }
+
     private fun createResizeOverlayListener(): KeyboardResizeOverlayView.ResizeOverlayListener {
         return object : KeyboardResizeOverlayView.ResizeOverlayListener {
             override fun currentGeometry(): KeyboardResizeOverlayView.KeyboardGeometrySnapshot {
                 val density = resources.displayMetrics.density.coerceAtLeast(1f)
-                val screenHDp = (resources.displayMetrics.heightPixels / density).toInt()
-                val kbHDp = (keyboardCardContainer.height / density).toInt().coerceAtLeast(220)
-                val navHDp = (navBarSpacer.height / density).toInt()
-                // Always keep >= 88dp clearance below the top of the screen so keyboard never gets stuck off-screen
-                val maxLiftDp = (screenHDp - kbHDp - navHDp - 88)
-                    .coerceIn(140, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
+                val maxHeightDp = computeMaxKeyboardHeightDp()
+                val measuredTotalDp = (keyboardCardContainer.height / density).toInt()
+                val currentHeightDp = when {
+                    currentSettings.keyboardHeightDp >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP ->
+                        currentSettings.keyboardHeightDp.coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
+                    measuredTotalDp >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP ->
+                        measuredTotalDp.coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
+                    else -> {
+                        val fallback = keyboardCanvasView.currentRowCount() * currentSettings.effectiveRowHeightDp + 86
+                        fallback.coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
+                    }
+                }
                 return KeyboardResizeOverlayView.KeyboardGeometrySnapshot(
-                    rowHeightDp = currentSettings.effectiveRowHeightDp,
+                    keyboardHeightDp = currentHeightDp,
+                    minHeightDp = KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP,
+                    maxHeightDp = maxHeightDp,
                     widthFraction = currentSettings.effectiveWidthFraction,
                     offsetXDp = currentSettings.floatingOffsetXDp,
-                    bottomLiftDp = currentSettings.floatingBottomLiftDp,
-                    rowCount = keyboardCanvasView.currentRowCount(),
+                    bottomLiftDp = currentSettings.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP),
                     screenWidthPx = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320)),
-                    maxBottomLiftDp = maxLiftDp
+                    maxBottomLiftDp = KeyboardSettings.MAX_BOTTOM_LIFT_DP
                 )
             }
 
             override fun onLiveGeometryChange(
-                rowHeightDp: Int,
+                keyboardHeightDp: Int,
                 widthFraction: Float,
                 offsetXDp: Int,
                 bottomLiftDp: Int
             ) {
-                val clampedRowH = rowHeightDp.coerceIn(
-                    KeyboardSettings.MIN_ROW_HEIGHT_DP,
-                    KeyboardSettings.MAX_ROW_HEIGHT_DP
-                )
+                val maxHeightDp = computeMaxKeyboardHeightDp()
+                val clampedHeightDp = keyboardHeightDp.coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
                 val clampedW = widthFraction.coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
                 val clampedX = offsetXDp.coerceIn(-240, 240)
                 val clampedLift = bottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
                 val isCustomPlaced = clampedW < 0.995f || clampedLift > 0 || clampedX != 0
 
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val chromeDp = (computeChromeHeightPx(dp(38), dp(36)) / density).toInt()
+                val derivedRowH = ((clampedHeightDp - chromeDp - 12) / keyboardCanvasView.currentRowCount())
+                    .coerceIn(KeyboardSettings.MIN_ROW_HEIGHT_DP, KeyboardSettings.MAX_ROW_HEIGHT_DP)
+
                 currentSettings = currentSettings.copy(
-                    customRowHeightDp = clampedRowH,
+                    keyboardHeightDp = clampedHeightDp,
+                    customRowHeightDp = derivedRowH,
                     customWidthFraction = clampedW,
                     floatingWidthFraction = clampedW,
                     floatingOffsetXDp = clampedX,
@@ -776,6 +888,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 )
                 applyKeyboardPlacementAndScaling()
                 keyboardCanvasView.applyState(currentSettings, currentLayer)
+            }
+
+            override fun onDragEnded() {
+                persistCustomResizeBounds()
             }
 
             override fun onResetRequested() {
@@ -788,22 +904,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             override fun onDoneRequested() {
-                val finalSettings = currentSettings
-                val isCustomPlaced = finalSettings.customWidthFraction < 0.995f ||
-                    finalSettings.floatingBottomLiftDp > 0 ||
-                    finalSettings.floatingOffsetXDp != 0
                 isResizeModeActive = false
-                BornoVoiceApplication.container(this@VoiceKeyboardIME).keyboardPreferences.updateSettings {
-                    it.copy(
-                        customRowHeightDp = finalSettings.customRowHeightDp,
-                        customWidthFraction = finalSettings.customWidthFraction,
-                        floatingWidthFraction = finalSettings.customWidthFraction,
-                        floatingOffsetXDp = finalSettings.floatingOffsetXDp,
-                        floatingBottomLiftDp = finalSettings.floatingBottomLiftDp,
-                        oneHandedMode = OneHandedMode.OFF,
-                        isFloatingMode = isCustomPlaced
-                    )
-                }
+                persistCustomResizeBounds()
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 applyThemeStyling()
                 keyboardCanvasView.applyState(currentSettings, currentLayer)
@@ -1011,9 +1113,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         commitComposingIfNeeded()
         val next = BornoVoiceApplication.container(this)
             .keyboardPreferences.cycleNextLanguage(forward = forward)
+        currentSettings = currentSettings.copy(activeLanguage = next)
         currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
         applyThemeStyling()
-        keyboardCanvasView.applyState(currentSettings.copy(activeLanguage = next), currentLayer)
+        keyboardCanvasView.applyState(currentSettings, currentLayer)
+        refreshSuggestionsUI()
     }
 
     private fun handleTextInput(output: String) {

@@ -267,6 +267,7 @@ class CoreVoicePipelineTest {
                 showPeriodKey = true,
                 longPressForSymbols = true,
                 showSuggestionStrip = false,
+                keyboardHeightDp = 296,
                 customRowHeightDp = 58,
                 customWidthFraction = 0.82f,
                 oneHandedMode = OneHandedMode.OFF,
@@ -289,11 +290,15 @@ class CoreVoicePipelineTest {
         )
 
         val json = KeyboardBackupCodec.encode(original)
+        assertTrue(json.contains("\"keyboardHeightDp\": 296"))
+        assertTrue(json.contains("\"keyboardWidthFraction\": 0.82"))
         val restored = KeyboardBackupCodec.decode(json)
 
         assertEquals(original.settings.showCommaKey, restored.settings.showCommaKey)
         assertEquals(original.settings.showSuggestionStrip, restored.settings.showSuggestionStrip)
+        assertEquals(original.settings.keyboardHeightDp, restored.settings.keyboardHeightDp)
         assertEquals(original.settings.customRowHeightDp, restored.settings.customRowHeightDp)
+        assertEquals(original.settings.keyboardWidthFraction, restored.settings.keyboardWidthFraction, 0.001f)
         assertEquals(original.settings.customWidthFraction, restored.settings.customWidthFraction, 0.001f)
         assertEquals(original.settings.isFloatingMode, restored.settings.isFloatingMode)
         assertEquals(original.settings.floatingOffsetXDp, restored.settings.floatingOffsetXDp)

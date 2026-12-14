@@ -514,7 +514,9 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setKeyboardHeightPreset(preset: KeyboardHeightPreset) {
-        container.keyboardPreferences.updateSettings { it.copy(heightPreset = preset, customRowHeightDp = 0) }
+        container.keyboardPreferences.updateSettings {
+            it.copy(heightPreset = preset, keyboardHeightDp = 0, customRowHeightDp = 0)
+        }
     }
 
     fun setOneHandedMode(mode: OneHandedMode) {

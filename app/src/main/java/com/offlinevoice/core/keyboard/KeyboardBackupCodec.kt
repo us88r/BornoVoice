@@ -46,7 +46,9 @@ object KeyboardBackupCodec {
         sb.appendLine("    \"swipeDeleteEnabled\": ${s.swipeDeleteEnabled},")
         sb.appendLine("    \"spacebarCursorControl\": ${s.spacebarCursorControl},")
         sb.appendLine("    \"heightPreset\": ${quote(s.heightPreset.name)},")
+        sb.appendLine("    \"keyboardHeightDp\": ${s.keyboardHeightDp},")
         sb.appendLine("    \"customRowHeightDp\": ${s.customRowHeightDp},")
+        sb.appendLine("    \"keyboardWidthFraction\": ${s.effectiveWidthFraction},")
         sb.appendLine("    \"customWidthFraction\": ${s.effectiveWidthFraction},")
         sb.appendLine("    \"oneHandedMode\": ${quote(s.oneHandedMode.name)},")
         sb.appendLine("    \"isFloatingMode\": ${s.hasCustomPlacement},")
@@ -138,14 +140,18 @@ object KeyboardBackupCodec {
             swipeDeleteEnabled = settingsMap.boolOr("swipeDeleteEnabled", true),
             spacebarCursorControl = settingsMap.boolOr("spacebarCursorControl", true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(settingsMap["heightPreset"] as? String),
+            keyboardHeightDp = settingsMap.intOr("keyboardHeightDp", 0).let {
+                if (it >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP) it.coerceAtMost(900) else 0
+            },
             customRowHeightDp = settingsMap.intOr("customRowHeightDp", KeyboardSettings.DEFAULT_ROW_HEIGHT_DP).let {
                 if (it == 0) 0 else it.coerceIn(KeyboardSettings.MIN_ROW_HEIGHT_DP, KeyboardSettings.MAX_ROW_HEIGHT_DP)
             },
             customWidthFraction = run {
-                val explicit = (settingsMap["customWidthFraction"] as? Number)?.toFloat()
+                val explicitKb = (settingsMap["keyboardWidthFraction"] as? Number)?.toFloat()
+                val explicitCustom = (settingsMap["customWidthFraction"] as? Number)?.toFloat()
                 val legacyFloat = settingsMap.boolOr("isFloatingMode", true)
                 val legacyW = settingsMap.floatOr("floatingWidthFraction", KeyboardSettings.DEFAULT_WIDTH_FRACTION)
-                (explicit ?: if (legacyFloat) legacyW else KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                (explicitKb ?: explicitCustom ?: if (legacyFloat) legacyW else KeyboardSettings.DEFAULT_WIDTH_FRACTION)
                     .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
             },
             oneHandedMode = OneHandedMode.fromNameOrDefault(settingsMap["oneHandedMode"] as? String),

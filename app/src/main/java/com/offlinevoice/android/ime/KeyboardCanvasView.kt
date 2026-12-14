@@ -65,6 +65,7 @@ class KeyboardCanvasView(
     private var layer: KeyboardLayer = KeyboardLayer.NORMAL
     private var rows: List<List<KeySpec>> = emptyList()
     private val keyBounds = mutableListOf<KeyBounds>()
+    private var targetCanvasHeightPx: Int = 0
 
     private var customBgPathLoaded: String? = null
     private var customBgBlurLoaded: Float = -1f
@@ -154,9 +155,19 @@ class KeyboardCanvasView(
 
     fun currentRowCount(): Int = rows.size.coerceAtLeast(4)
 
+    fun setTargetCanvasHeightPx(heightPx: Int) {
+        val clamped = heightPx.coerceAtLeast(0)
+        if (targetCanvasHeightPx != clamped) {
+            targetCanvasHeightPx = clamped
+            requestLayout()
+            invalidate()
+        }
+    }
+
     fun applyState(newSettings: KeyboardSettings, newLayer: KeyboardLayer) {
         val oldRowCount = rows.size
         val heightChanged = settings.effectiveRowHeightDp != newSettings.effectiveRowHeightDp ||
+            settings.keyboardHeightDp != newSettings.keyboardHeightDp ||
             settings.showNumberRow != newSettings.showNumberRow ||
             settings.isFloatingMode != newSettings.isFloatingMode ||
             settings.effectiveWidthFraction != newSettings.effectiveWidthFraction ||
@@ -214,9 +225,13 @@ class KeyboardCanvasView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val desiredWidth = MeasureSpec.getSize(widthMeasureSpec)
         val rowCount = rows.size.coerceAtLeast(4)
-        val rowHeightPx = dp(settings.effectiveRowHeightDp.toFloat()).toInt()
-        val verticalPad = dp(12f).toInt()
-        val desiredHeight = rowCount * rowHeightPx + verticalPad
+        val desiredHeight = if (targetCanvasHeightPx > 0) {
+            targetCanvasHeightPx.coerceAtLeast(dp(100f).toInt())
+        } else {
+            val rowHeightPx = dp(settings.effectiveRowHeightDp.toFloat()).toInt()
+            val verticalPad = dp(12f).toInt()
+            rowCount * rowHeightPx + verticalPad
+        }
         setMeasuredDimension(desiredWidth, desiredHeight)
     }
 
@@ -229,8 +244,9 @@ class KeyboardCanvasView(
         keyBounds.clear()
         if (totalW <= 0 || totalH <= 0 || rows.isEmpty()) return
 
-        val widthScale = (totalW / dp(360f)).coerceIn(0.68f, 1.15f)
-        val heightScale = (settings.effectiveRowHeightDp / 48f).coerceIn(0.72f, 1.28f)
+        val widthScale = (totalW / dp(360f)).coerceIn(0.72f, 1.15f)
+        val actualRowPx = totalH / rows.size.coerceAtLeast(4).toFloat()
+        val heightScale = (actualRowPx / dp(48f)).coerceIn(0.62f, 1.35f)
 
         val sideMargin = dp(4f * widthScale)
         val topPad = dp(6f * heightScale)
@@ -361,8 +377,13 @@ class KeyboardCanvasView(
 
     private fun drawKeys(canvas: Canvas) {
         val design = settings.keyDesign
-        val widthScale = (width / dp(360f)).coerceIn(0.68f, 1.15f)
-        val heightScale = (settings.effectiveRowHeightDp / 48f).coerceIn(0.72f, 1.28f)
+        val widthScale = (width / dp(360f)).coerceIn(0.72f, 1.15f)
+        val actualRowPx = if (height > 0 && rows.isNotEmpty()) {
+            height / rows.size.coerceAtLeast(4).toFloat()
+        } else {
+            dp(settings.effectiveRowHeightDp.toFloat())
+        }
+        val heightScale = (actualRowPx / dp(48f)).coerceIn(0.62f, 1.35f)
         val textScale = minOf(widthScale, heightScale)
 
         val baseRadius = dp(design.cornerRadiusDp * textScale.coerceAtMost(1.05f))

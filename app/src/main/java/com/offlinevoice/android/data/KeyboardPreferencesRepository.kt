@@ -49,7 +49,9 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_SWIPE_DELETE = "swipe_delete_enabled"
         private const val K_SPACE_CURSOR = "spacebar_cursor_control"
         private const val K_HEIGHT_PRESET = "height_preset"
+        private const val K_KEYBOARD_HEIGHT_DP = "keyboard_height_dp"
         private const val K_CUSTOM_ROW_HEIGHT = "custom_row_height_dp"
+        private const val K_KEYBOARD_WIDTH_FRACTION = "keyboard_width_fraction"
         private const val K_CUSTOM_WIDTH_FRACTION = "custom_width_fraction"
         private const val K_ONE_HANDED = "one_handed_mode"
         private const val K_IS_FLOATING = "is_floating_mode"
@@ -108,6 +110,7 @@ class KeyboardPreferencesRepository(context: Context) {
         updateSettings {
             it.copy(
                 heightPreset = KeyboardHeightPreset.NORMAL,
+                keyboardHeightDp = 0,
                 customRowHeightDp = KeyboardSettings.DEFAULT_ROW_HEIGHT_DP,
                 customWidthFraction = KeyboardSettings.DEFAULT_WIDTH_FRACTION,
                 oneHandedMode = OneHandedMode.OFF,
@@ -280,6 +283,12 @@ class KeyboardPreferencesRepository(context: Context) {
         val cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null))
         val cornerRadiusDp = prefs.getFloat(K_CORNER_RADIUS_DP, cornerStyle.radiusDp).coerceIn(0f, 20f)
 
+        val rawKeyboardHeightDp = prefs.getInt(K_KEYBOARD_HEIGHT_DP, 0)
+        val safeKeyboardHeightDp = if (rawKeyboardHeightDp >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP) {
+            rawKeyboardHeightDp.coerceAtMost(900)
+        } else {
+            0
+        }
         val rawCustomHeight = prefs.getInt(K_CUSTOM_ROW_HEIGHT, KeyboardSettings.DEFAULT_ROW_HEIGHT_DP)
         val safeCustomHeight = if (rawCustomHeight in KeyboardSettings.MIN_ROW_HEIGHT_DP..KeyboardSettings.MAX_ROW_HEIGHT_DP) {
             rawCustomHeight
@@ -289,13 +298,15 @@ class KeyboardPreferencesRepository(context: Context) {
         val savedFloating = prefs.getBoolean(K_IS_FLOATING, true)
         val legacyFloatWidth = prefs.getFloat(K_FLOATING_WIDTH, KeyboardSettings.DEFAULT_WIDTH_FRACTION)
             .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
-        val customWidth = if (prefs.contains(K_CUSTOM_WIDTH_FRACTION)) {
-            prefs.getFloat(K_CUSTOM_WIDTH_FRACTION, KeyboardSettings.DEFAULT_WIDTH_FRACTION)
-                .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
-        } else if (savedFloating) {
-            legacyFloatWidth
-        } else {
-            KeyboardSettings.DEFAULT_WIDTH_FRACTION
+        val customWidth = when {
+            prefs.contains(K_KEYBOARD_WIDTH_FRACTION) ->
+                prefs.getFloat(K_KEYBOARD_WIDTH_FRACTION, KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                    .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
+            prefs.contains(K_CUSTOM_WIDTH_FRACTION) ->
+                prefs.getFloat(K_CUSTOM_WIDTH_FRACTION, KeyboardSettings.DEFAULT_WIDTH_FRACTION)
+                    .coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
+            savedFloating -> legacyFloatWidth
+            else -> KeyboardSettings.DEFAULT_WIDTH_FRACTION
         }
         val offsetXDp = prefs.getInt(K_FLOATING_OFFSET_X, KeyboardSettings.DEFAULT_OFFSET_X_DP)
             .coerceIn(-240, 240)
@@ -320,6 +331,7 @@ class KeyboardPreferencesRepository(context: Context) {
             swipeDeleteEnabled = prefs.getBoolean(K_SWIPE_DELETE, true),
             spacebarCursorControl = prefs.getBoolean(K_SPACE_CURSOR, true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(prefs.getString(K_HEIGHT_PRESET, null)),
+            keyboardHeightDp = safeKeyboardHeightDp,
             customRowHeightDp = safeCustomHeight,
             customWidthFraction = customWidth,
             oneHandedMode = OneHandedMode.fromNameOrDefault(prefs.getString(K_ONE_HANDED, null)),
@@ -344,7 +356,8 @@ class KeyboardPreferencesRepository(context: Context) {
 
     private fun writeSettings(s: KeyboardSettings) {
         val widthFrac = s.effectiveWidthFraction
-        val elevatedOrShifted = widthFrac < 0.995f || s.floatingBottomLiftDp > 0 || s.floatingOffsetXDp != 0 || s.isFloatingMode
+        val safeLift = s.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
+        val elevatedOrShifted = widthFrac < 0.995f || safeLift > 0 || s.floatingOffsetXDp != 0 || s.isFloatingMode
         prefs.edit()
             .putBoolean(K_SHOW_NUMBER_ROW, s.showNumberRow)
             .putBoolean(K_SHOW_COMMA_KEY, s.showCommaKey)
@@ -363,13 +376,15 @@ class KeyboardPreferencesRepository(context: Context) {
             .putBoolean(K_SWIPE_DELETE, s.swipeDeleteEnabled)
             .putBoolean(K_SPACE_CURSOR, s.spacebarCursorControl)
             .putString(K_HEIGHT_PRESET, s.heightPreset.name)
+            .putInt(K_KEYBOARD_HEIGHT_DP, s.keyboardHeightDp)
             .putInt(K_CUSTOM_ROW_HEIGHT, s.customRowHeightDp)
+            .putFloat(K_KEYBOARD_WIDTH_FRACTION, widthFrac)
             .putFloat(K_CUSTOM_WIDTH_FRACTION, widthFrac)
             .putString(K_ONE_HANDED, s.oneHandedMode.name)
             .putBoolean(K_IS_FLOATING, elevatedOrShifted)
             .putFloat(K_FLOATING_WIDTH, widthFrac)
             .putInt(K_FLOATING_OFFSET_X, s.floatingOffsetXDp)
-            .putInt(K_FLOATING_BOTTOM_LIFT, s.floatingBottomLiftDp)
+            .putInt(K_FLOATING_BOTTOM_LIFT, safeLift)
             .putString(K_ENABLED_LANGS, s.enabledLanguages.joinToString(",") { it.name })
             .putString(K_ACTIVE_LANG, s.activeLanguage.name)
             .putString(K_THEME_ID, s.selectedThemeId)
