@@ -3,25 +3,19 @@ package com.offlinevoice.android.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,7 +26,6 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -54,18 +46,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.ui.theme.AmberWarningBgDark
-import com.example.ui.theme.AmberWarningBgLight
-import com.example.ui.theme.AmberWarningDark
-import com.example.ui.theme.AmberWarningLight
-import com.example.ui.theme.MonoFontFamily
 import com.offlinevoice.android.ui.VoiceWorkspaceUiState
 import com.offlinevoice.android.ui.components.VoiceMeterStrip
 import com.offlinevoice.core.VoiceMode
@@ -74,8 +60,6 @@ import com.offlinevoice.core.VoiceSessionState
 @Composable
 fun VoiceHomeScreen(
     uiState: VoiceWorkspaceUiState,
-    onOpenModelSetup: () -> Unit,
-    onCopyModelPath: () -> Unit,
     onRequestMicPermission: () -> Unit,
     onOpenKeyboardSettings: () -> Unit,
     onSwitchKeyboardPicker: () -> Unit,
@@ -88,9 +72,6 @@ fun VoiceHomeScreen(
     onToggleAutoCopy: (Boolean) -> Unit,
     onDismissBanner: () -> Unit
 ) {
-    val isDark = isSystemInDarkTheme()
-    val warningColor = if (isDark) AmberWarningDark else AmberWarningLight
-    val warningBg = if (isDark) AmberWarningBgDark else AmberWarningBgLight
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -104,19 +85,10 @@ fun VoiceHomeScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-                // 1. Minimal Top Brand & Offline Model Status Bar
-                OfflineModelStatusBar(
-                    isReady = uiState.modelStatus.isReady,
-                    presentCount = uiState.modelStatus.presentCount,
-                    totalCount = uiState.modelStatus.totalCount,
-                    folderPath = uiState.modelStatus.directoryPath,
-                    warningColor = warningColor,
-                    warningBg = warningBg,
-                    onOpenModelSetup = onOpenModelSetup,
-                    onCopyPath = onCopyModelPath
-                )
+                // 1. Minimal Top Brand Header
+                BornoVoiceHeaderCard()
 
-                // Concise feedback strip (clipboard copy / model scan messages)
+                // Concise feedback strip (clipboard copy messages)
                 AnimatedVisibility(visible = uiState.feedbackBanner != null) {
                     uiState.feedbackBanner?.let { banner ->
                         Surface(
@@ -186,139 +158,46 @@ fun VoiceHomeScreen(
 }
 
 @Composable
-private fun OfflineModelStatusBar(
-    isReady: Boolean,
-    presentCount: Int,
-    totalCount: Int,
-    folderPath: String,
-    warningColor: Color,
-    warningBg: Color,
-    onOpenModelSetup: () -> Unit,
-    onCopyPath: () -> Unit
-) {
+private fun BornoVoiceHeaderCard() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("offline_model_status_bar"),
+            .testTag("borno_voice_header_card"),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isReady) {
-                MaterialTheme.colorScheme.outlineVariant
-            } else {
-                warningColor.copy(alpha = 0.5f)
-            }
-        )
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isReady) MaterialTheme.colorScheme.primary else warningColor
-                            )
-                    )
-                    Column {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (isReady) {
-                                "${stringResource(R.string.status_model_ready)} · $presentCount/$totalCount ONNX"
-                            } else {
-                                "${stringResource(R.string.status_model_missing)} · $presentCount/$totalCount ONNX"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isReady) MaterialTheme.colorScheme.primary else warningColor
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isReady) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        warningBg
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onOpenModelSetup)
-                        .minimumInteractiveComponentSize()
-                        .testTag("open_model_setup_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Tune,
-                            contentDescription = stringResource(R.string.cd_open_model_setup),
-                            tint = if (isReady) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                warningColor
-                            },
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (isReady) "Models" else "Setup",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isReady) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                warningColor
-                            }
-                        )
-                    }
-                }
-            }
-
-            // Local model folder path row
-            Row(
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClick = onCopyPath)
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-                    .testTag("home_copy_model_path"),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = folderPath,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(8.dp))
                 Icon(
-                    imageVector = Icons.Filled.ContentCopy,
-                    contentDescription = stringResource(R.string.cd_copy_path),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp)
+                    imageVector = Icons.Filled.Keyboard,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.app_name),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.home_header_subtitle),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

@@ -2,58 +2,43 @@
     <string name="app_name">BornoVoice</string>
 
     <!-- System Services -->
-    <string name="ime_service_name">BornoVoice Offline Keyboard</string>
-    <string name="ime_subtype_bangla">বাংলা টাইপ (Offline)</string>
-    <string name="ime_subtype_english_translate">EN অনুবাদ (Offline)</string>
+    <string name="ime_service_name">BornoVoice Keyboard</string>
+    <string name="ime_subtype_bangla">বাংলা টাইপ</string>
+    <string name="ime_subtype_english_translate">English Voice</string>
 
     <!-- Labels & Buttons -->
     <string name="btn_bangla_speak">বাংলা বলুন</string>
-    <string name="btn_english_translate">English Translate</string>
+    <string name="btn_english_translate">English Voice</string>
     <string name="btn_bangla_type_short">বাংলা টাইপ</string>
-    <string name="btn_en_translate_short">EN অনুবাদ</string>
+    <string name="btn_en_translate_short">English</string>
     <string name="btn_stop_listening">Stop &amp; Transcribe</string>
     <string name="btn_cancel">Cancel</string>
-    <string name="status_model_ready">Offline Model Ready</string>
-    <string name="status_model_missing">Offline Model Missing</string>
-    <string name="status_listening_bangla">Listening (Bangla / Banglish)…</string>
-    <string name="status_listening_english">Listening (Bangla → English)…</string>
-    <string name="status_processing">Running Whisper ONNX locally…</string>
-    <string name="status_idle">100% Offline · Whisper ONNX</string>
+    <string name="status_listening_bangla">Listening (Bangla)…</string>
+    <string name="status_listening_english">Listening (English)…</string>
+    <string name="status_processing">Processing speech…</string>
+    <string name="status_idle">Ready for voice typing</string>
 
     <!-- Home Screen -->
-    <string name="home_model_path_label">Model folder</string>
+    <string name="home_header_subtitle">Multilingual Keyboard &amp; Voice Typing</string>
     <string name="home_setup_section_title">System Voice Typing</string>
-    <string name="home_test_pad_title">Offline Test Pad</string>
-    <string name="home_test_pad_hint">Tap a mic button below and speak in Bangla or Banglish…</string>
+    <string name="home_test_pad_title">Voice Test Pad</string>
+    <string name="home_test_pad_hint">Tap a mic button below and speak in Bangla or English…</string>
     <string name="home_settings_title">Formatting &amp; Clipboard</string>
     <string name="setting_auto_punctuation_title">Auto-punctuation cleanup</string>
     <string name="setting_auto_punctuation_desc">Formats Bengali dari (।), commas, question marks, and English capitalization.</string>
     <string name="setting_auto_copy_title">Auto-copy to clipboard</string>
-    <string name="setting_auto_copy_desc">Copies every offline transcription automatically for quick pasting.</string>
+    <string name="setting_auto_copy_desc">Copies every voice transcription automatically for quick pasting.</string>
 
     <!-- Step-by-step Setup Rows -->
     <string name="setup_mic_title">Microphone Access</string>
-    <string name="setup_mic_desc">16 kHz Mono PCM capture with direct mic gain for offline Whisper</string>
+    <string name="setup_mic_desc">Allows built-in Bangla and English voice typing in the test pad and keyboard</string>
     <string name="setup_ime_title">Voice Keyboard (IME)</string>
     <string name="setup_ime_desc">Type directly inside WhatsApp, Facebook, Chrome, or Notes</string>
 
-    <!-- Model Setup Screen -->
-    <string name="model_setup_title">Offline Whisper Model Setup</string>
-    <string name="model_setup_subtitle">BornoVoice runs 100% locally with zero internet or API keys. Place or import your quantized Whisper int8 ONNX files into internal storage.</string>
-    <string name="model_setup_storage_label">Local storage path</string>
-    <string name="model_setup_copy_from_assets">Copy from App Assets</string>
-    <string name="model_setup_import_files">Import Model Files</string>
-    <string name="model_setup_import_folder">Import Folder</string>
-    <string name="model_setup_refresh">Re-scan Folder</string>
-    <string name="model_setup_continue">Continue to Workspace</string>
-    <string name="model_setup_open_workspace">Open Voice Workspace</string>
-
     <!-- Accessibility Content Descriptions -->
-    <string name="cd_copy_path">Copy model storage path</string>
     <string name="cd_copy_text">Copy transcribed text</string>
     <string name="cd_clear_text">Clear test pad text</string>
-    <string name="cd_open_model_setup">Open offline model setup</string>
     <string name="cd_back">Navigate back</string>
-    <string name="cd_mic_bangla">Record Bangla or Banglish speech</string>
-    <string name="cd_mic_english">Record Bangla speech to translate to English</string>
+    <string name="cd_mic_bangla">Record Bangla speech</string>
+    <string name="cd_mic_english">Record English speech</string>
 </resources>

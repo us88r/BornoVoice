@@ -8,8 +8,7 @@ import com.offlinevoice.android.BornoVoiceApplication
 import com.offlinevoice.android.util.ClipboardHelper
 import com.offlinevoice.android.util.SystemIntegrationStatus
 import com.offlinevoice.android.util.SystemStatusChecker
-import com.offlinevoice.core.ModelFilesStatus
-import com.offlinevoice.core.OfflineVoiceSessionController
+import com.offlinevoice.android.voice.AndroidSpeechRecognizerController
 import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
 import com.offlinevoice.core.VoiceSettings
@@ -40,10 +39,8 @@ enum class SettingsSection(val title: String) {
 }
 
 data class VoiceWorkspaceUiState(
-    val showModelSetup: Boolean,
     val selectedTab: WorkspaceTab = WorkspaceTab.HOME,
     val settingsSection: SettingsSection = SettingsSection.MENU,
-    val modelStatus: ModelFilesStatus,
     val settings: VoiceSettings = VoiceSettings(),
     val keyboardSettings: KeyboardSettings = KeyboardSettings(),
     val clipboardItems: List<ClipboardItem> = emptyList(),
@@ -52,8 +49,6 @@ data class VoiceWorkspaceUiState(
     val sessionState: VoiceSessionState = VoiceSessionState.Idle,
     val testPadText: String = "",
     val lastInferenceInfo: String? = null,
-    val isImportingModels: Boolean = false,
-    val importProgressMessage: String? = null,
     val isBackupBusy: Boolean = false,
     val lastBackupMessage: String? = null,
     val lastBackupFilePath: String? = null,
@@ -66,19 +61,14 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     private val appContext = application.applicationContext
     private val container = BornoVoiceApplication.container(appContext)
 
-    private val sessionController = OfflineVoiceSessionController(
-        audioCapture = container.audioRecorder,
-        recognizer = container.whisperEngine,
+    private val speechController = AndroidSpeechRecognizerController(
+        context = appContext,
         scope = viewModelScope
     )
 
-    private val initialModelStatus = container.modelFileManager.refreshStatus()
-
     private val _uiState = MutableStateFlow(
         VoiceWorkspaceUiState(
-            showModelSetup = !initialModelStatus.isReady,
             selectedTab = WorkspaceTab.HOME,
-            modelStatus = initialModelStatus,
             keyboardSettings = container.keyboardPreferences.settings.value,
             clipboardItems = container.clipboardHistory.items.value,
             customDictionaryCount = container.userDictionary.words.value.size,
@@ -90,17 +80,15 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     init {
         viewModelScope.launch {
             combine(
-                container.modelFileManager.status,
                 container.settingsRepository.settingsFlow,
                 container.keyboardPreferences.settings,
                 container.clipboardHistory.items,
-                sessionController.state
-            ) { modelStatus, voiceSettings, kbSettings, clips, sessionState ->
-                Snapshot(modelStatus, voiceSettings, kbSettings, clips, sessionState)
+                speechController.state
+            ) { voiceSettings, kbSettings, clips, sessionState ->
+                Snapshot(voiceSettings, kbSettings, clips, sessionState)
             }.collect { snap ->
                 _uiState.update { prev ->
                     prev.copy(
-                        modelStatus = snap.modelStatus,
                         settings = snap.voiceSettings,
                         keyboardSettings = snap.kbSettings,
                         clipboardItems = snap.clips,
@@ -118,7 +106,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     }
 
     private data class Snapshot(
-        val modelStatus: ModelFilesStatus,
         val voiceSettings: VoiceSettings,
         val kbSettings: KeyboardSettings,
         val clips: List<ClipboardItem>,
@@ -127,10 +114,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun refreshSystemStatus() {
         container.clipboardHistory.syncSystemClipboard()
-        val modelStatus = container.modelFileManager.refreshStatus()
         _uiState.update { prev ->
             prev.copy(
-                modelStatus = modelStatus,
                 systemStatus = SystemStatusChecker.check(appContext)
             )
         }
@@ -141,7 +126,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             it.copy(
                 selectedTab = tab,
                 settingsSection = if (tab == WorkspaceTab.SETTINGS) SettingsSection.MENU else it.settingsSection,
-                showModelSetup = false,
                 feedbackBanner = null
             )
         }
@@ -152,7 +136,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             it.copy(
                 selectedTab = WorkspaceTab.SETTINGS,
                 settingsSection = section,
-                showModelSetup = false,
                 feedbackBanner = null
             )
         }
@@ -162,114 +145,12 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         _uiState.update { it.copy(settingsSection = SettingsSection.MENU, feedbackBanner = null) }
     }
 
-    fun openModelSetup() {
-        _uiState.update { it.copy(showModelSetup = true, feedbackBanner = null) }
-    }
-
-    fun openHome() {
-        _uiState.update { it.copy(showModelSetup = false, feedbackBanner = null) }
-    }
-
     fun dismissBanner() {
         _uiState.update { it.copy(feedbackBanner = null) }
     }
 
     // -------------------------------------------------------------------------
-    // Offline Model Management
-    // -------------------------------------------------------------------------
-
-    fun copyModelsFromAssets() {
-        if (_uiState.value.isImportingModels) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isImportingModels = true,
-                    importProgressMessage = "Checking APK assets/models/…",
-                    feedbackBanner = null
-                )
-            }
-            val result = container.modelFileManager.copyModelsFromAssets { progress ->
-                _uiState.update { it.copy(importProgressMessage = progress) }
-            }
-            container.whisperEngine.invalidateCache()
-            _uiState.update {
-                it.copy(
-                    isImportingModels = false,
-                    importProgressMessage = null,
-                    modelStatus = result.status,
-                    feedbackBanner = result.message
-                )
-            }
-        }
-    }
-
-    fun importModelFiles(uris: List<Uri>) {
-        if (uris.isEmpty() || _uiState.value.isImportingModels) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isImportingModels = true,
-                    importProgressMessage = "Importing selected ONNX files…",
-                    feedbackBanner = null
-                )
-            }
-            val result = container.modelFileManager.importFromUris(uris) { progress ->
-                _uiState.update { it.copy(importProgressMessage = progress) }
-            }
-            container.whisperEngine.invalidateCache()
-            _uiState.update {
-                it.copy(
-                    isImportingModels = false,
-                    importProgressMessage = null,
-                    modelStatus = result.status,
-                    feedbackBanner = result.message
-                )
-            }
-        }
-    }
-
-    fun importModelFolder(treeUri: Uri) {
-        if (_uiState.value.isImportingModels) return
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isImportingModels = true,
-                    importProgressMessage = "Scanning folder for Whisper ONNX files…",
-                    feedbackBanner = null
-                )
-            }
-            val result = container.modelFileManager.importFromTreeUri(treeUri) { progress ->
-                _uiState.update { it.copy(importProgressMessage = progress) }
-            }
-            container.whisperEngine.invalidateCache()
-            _uiState.update {
-                it.copy(
-                    isImportingModels = false,
-                    importProgressMessage = null,
-                    modelStatus = result.status,
-                    feedbackBanner = result.message
-                )
-            }
-        }
-    }
-
-    fun rescanModelDirectory() {
-        val status = container.modelFileManager.refreshStatus()
-        container.whisperEngine.invalidateCache()
-        _uiState.update {
-            it.copy(
-                modelStatus = status,
-                feedbackBanner = if (status.isReady) {
-                    "All 3 Whisper ONNX files verified and ready."
-                } else {
-                    "Missing ${status.missingFileNames.size} file(s): ${status.missingFileNames.joinToString(", ")}"
-                }
-            )
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Offline Test Pad & Voice Capture
+    // Voice Test Pad & Native Speech Recognition
     // -------------------------------------------------------------------------
 
     fun onMicButtonPressed(mode: VoiceMode) {
@@ -277,30 +158,31 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         when (currentSession) {
             is VoiceSessionState.Listening -> {
                 if (currentSession.mode == mode) {
-                    stopAndTranscribeIntoTestPad()
+                    speechController.stopListening()
                 } else {
-                    sessionController.cancel()
-                    sessionController.startListening(mode)
+                    speechController.cancel()
+                    startVoiceCapture(mode)
                 }
             }
             is VoiceSessionState.Processing -> Unit
             is VoiceSessionState.Idle,
             is VoiceSessionState.Error -> {
-                sessionController.clearError()
-                sessionController.startListening(mode)
+                speechController.clearError()
+                startVoiceCapture(mode)
             }
         }
     }
 
     fun cancelListening() {
-        sessionController.cancel()
+        speechController.cancel()
     }
 
-    private fun stopAndTranscribeIntoTestPad() {
-        val settings = _uiState.value.settings
-        sessionController.stopAndTranscribe(
-            settings = settings,
+    private fun startVoiceCapture(mode: VoiceMode) {
+        speechController.startListening(
+            mode = mode,
+            settingsProvider = { _uiState.value.settings },
             onResult = { result ->
+                val settings = _uiState.value.settings
                 _uiState.update { prev ->
                     val existing = prev.testPadText
                     val spacer = if (existing.isNotEmpty() && !existing.last().isWhitespace()) " " else ""
@@ -313,7 +195,7 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                 if (settings.autoCopyToClipboard) {
                     ClipboardHelper.copyText(appContext, "BornoVoice", result.formattedText)
                     container.clipboardHistory.addClip(result.formattedText)
-                    _uiState.update { it.copy(feedbackBanner = "Copied offline result to clipboard.") }
+                    _uiState.update { it.copy(feedbackBanner = "Copied voice result to clipboard.") }
                 }
             }
         )
@@ -333,12 +215,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         ClipboardHelper.copyText(appContext, "BornoVoice Test Pad", text)
         container.clipboardHistory.addClip(text)
         _uiState.update { it.copy(feedbackBanner = "Test Pad text copied & saved to Clipboard.") }
-    }
-
-    fun copyModelPathToClipboard() {
-        val path = _uiState.value.modelStatus.directoryPath
-        ClipboardHelper.copyText(appContext, "Whisper Model Folder", path)
-        _uiState.update { it.copy(feedbackBanner = "Copied model path: $path") }
     }
 
     // -------------------------------------------------------------------------
@@ -582,6 +458,6 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     override fun onCleared() {
         super.onCleared()
-        sessionController.cancel()
+        speechController.release()
     }
 }

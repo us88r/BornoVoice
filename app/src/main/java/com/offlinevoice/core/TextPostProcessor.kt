@@ -1,9 +1,9 @@
 package com.offlinevoice.core
 
 /**
- * Platform-independent post-processing and punctuation cleanup for offline Whisper output.
+ * Platform-independent post-processing and punctuation cleanup for speech recognition output.
  * Handles Bengali script punctuation (দাঁড়ি ।, কমা ,, প্রশ্নবোধক চিহ্ন ?), Banglish mixed text,
- * and translated English formatting.
+ * and English sentence formatting.
  */
 object TextPostProcessor {
 
@@ -20,7 +20,7 @@ object TextPostProcessor {
     private val repeatedWordTailRegex = Regex("(\\b\\S+(?:\\s+\\S+){0,2}\\b)(?:\\s+\\1){2,}$", RegexOption.IGNORE_CASE)
 
     /**
-     * Cleans raw Whisper output according to the active [VoiceMode] and user's [autoPunctuation] toggle.
+     * Cleans raw recognized text according to the active [VoiceMode] and user's [autoPunctuation] toggle.
      */
     fun format(
         rawText: String,
@@ -35,7 +35,7 @@ object TextPostProcessor {
 
         if (text.isEmpty()) return ""
 
-        // Trim Whisper silence hallucination loops (e.g., identical phrase repeated 3+ times)
+        // Trim repeated phrase loops at tail (e.g., identical phrase repeated 3+ times)
         text = repeatedWordTailRegex.replace(text, "$1").trim()
 
         if (!autoPunctuation) {

@@ -30,7 +30,7 @@ import com.example.R
 import com.offlinevoice.android.BornoVoiceApplication
 import com.offlinevoice.android.ui.views.CompactWaveformView
 import com.offlinevoice.android.util.ClipboardHelper
-import com.offlinevoice.core.OfflineVoiceSessionController
+import com.offlinevoice.android.voice.AndroidSpeechRecognizerController
 import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
 import com.offlinevoice.core.keyboard.EmojiCategory
@@ -54,7 +54,7 @@ import kotlinx.coroutines.launch
  * Full-featured, production-grade offline Android Keyboard (`InputMethodService`) featuring:
  * - Multi-language typing (English, Bangla Probhat, Avro Phonetic Bangla, Hindi InScript/Phonetic,
  *   Arabic, Urdu, Spanish, French, German, Russian, Japanese)
- * - Built-in offline Whisper AI voice typing (`বাংলা Voice` + `EN Translate`) with live waveform
+ * - Built-in voice typing (`বাংলা Voice` + `EN Voice`) with live waveform
  * - Built-in 50-item Clipboard Manager (Pin/Delete/Clear Unpinned)
  * - Categorized Unicode Emoji, Skin Tones, Currency/Math & Kaomoji panel
  * - 105 Custom Themes & Key Design customization synced live with the Main App
@@ -70,7 +70,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var sessionController: OfflineVoiceSessionController
+    private lateinit var sessionController: AndroidSpeechRecognizerController
     private lateinit var feedbackHelper: KeyboardFeedbackHelper
 
     private var currentSettings: KeyboardSettings = KeyboardSettings()
@@ -127,9 +127,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentTheme = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
         currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
         feedbackHelper = KeyboardFeedbackHelper(this)
-        sessionController = OfflineVoiceSessionController(
-            audioCapture = container.audioRecorder,
-            recognizer = container.whisperEngine,
+        sessionController = AndroidSpeechRecognizerController(
+            context = this,
             scope = serviceScope
         )
     }
@@ -571,7 +570,6 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         super.onStartInputView(info, restarting)
         val container = BornoVoiceApplication.container(this)
         container.clipboardHistory.syncSystemClipboard()
-        container.modelFileManager.refreshStatus()
 
         composingBuffer.clear()
         isResizeModeActive = false
@@ -603,7 +601,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onDestroy() {
         super.onDestroy()
-        sessionController.cancel()
+        sessionController.release()
         serviceScope.cancel()
     }
 
@@ -1348,19 +1346,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     // -------------------------------------------------------------------------
-    // Offline AI Voice Typing inside Keyboard
+    // Native Android Voice Typing inside Keyboard
     // -------------------------------------------------------------------------
 
     private fun onVoiceButtonTapped(mode: VoiceMode) {
         commitComposingIfNeeded()
-        val container = BornoVoiceApplication.container(this)
 
-        if (!container.audioRecorder.hasRecordPermission()) {
+        if (!sessionController.hasRecordPermission()) {
             showInlineVoiceError("Mic permission needed · Tap ⚙️")
-            return
-        }
-        if (!container.modelFileManager.refreshStatus().isReady) {
-            showInlineVoiceError("Model missing · Tap ⚙️ Setup")
             return
         }
 
@@ -1370,41 +1363,46 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     stopAndCommitVoice()
                 } else {
                     sessionController.cancel()
-                    sessionController.startListening(mode)
+                    startVoiceListening(mode)
                 }
             }
             is VoiceSessionState.Processing -> Unit
             is VoiceSessionState.Idle,
             is VoiceSessionState.Error -> {
                 sessionController.clearError()
-                sessionController.startListening(mode)
+                startVoiceListening(mode)
             }
         }
     }
 
-    private fun stopAndCommitVoice() {
+    private fun startVoiceListening(mode: VoiceMode) {
         val container = BornoVoiceApplication.container(this)
-        serviceScope.launch {
-            val settings = container.settingsRepository.currentSettings()
-            sessionController.stopAndTranscribe(
-                settings = settings,
-                onResult = { result ->
-                    val ic = currentInputConnection
-                    if (ic != null) {
-                        val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-                        val spacer = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
-                        ic.commitText(spacer + result.formattedText, 1)
-                    }
+        sessionController.startListening(
+            mode = mode,
+            settingsProvider = { container.settingsRepository.currentSettings() },
+            onResult = { result ->
+                val ic = currentInputConnection
+                if (ic != null) {
+                    val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                    val spacer = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+                    ic.commitText(spacer + result.formattedText, 1)
+                }
+                serviceScope.launch {
+                    val settings = container.settingsRepository.currentSettings()
                     if (settings.autoCopyToClipboard) {
                         ClipboardHelper.copyText(this@VoiceKeyboardIME, "BornoVoice", result.formattedText)
                         container.clipboardHistory.addClip(result.formattedText)
                     }
-                },
-                onError = { msg ->
-                    showInlineVoiceError(msg)
                 }
-            )
-        }
+            },
+            onError = { msg ->
+                showInlineVoiceError(msg)
+            }
+        )
+    }
+
+    private fun stopAndCommitVoice() {
+        sessionController.stopListening()
     }
 
     private fun showInlineVoiceError(message: String) {
@@ -1474,7 +1472,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 ).apply { marginEnd = dp(8) }
                 voiceStatusText.maxLines = 1
                 voiceStatusText.setTextColor(currentTheme.accent.toInt())
-                voiceStatusText.text = "Processing Whisper offline…"
+                voiceStatusText.text = "Processing speech…"
             }
 
             is VoiceSessionState.Error -> {

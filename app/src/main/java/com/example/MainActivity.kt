@@ -51,7 +51,6 @@ import com.offlinevoice.android.ui.screens.ClipboardManagerScreen
 import com.offlinevoice.android.ui.screens.KeyboardLanguagesScreen
 import com.offlinevoice.android.ui.screens.KeyboardPreferencesScreen
 import com.offlinevoice.android.ui.screens.KeyboardSettingsMenuScreen
-import com.offlinevoice.android.ui.screens.ModelSetupScreen
 import com.offlinevoice.android.ui.screens.ThemeGalleryScreen
 import com.offlinevoice.android.ui.screens.VoiceHomeScreen
 import com.offlinevoice.android.util.SystemStatusChecker
@@ -64,7 +63,6 @@ class MainActivity : ComponentActivity() {
         const val DEST_THEMES = "themes"
         const val DEST_SETTINGS = "settings"
         const val DEST_CLIPBOARD = "clipboard"
-        const val DEST_MODEL_SETUP = "model_setup"
     }
 
     private var externalDestination by mutableStateOf<String?>(null)
@@ -107,7 +105,6 @@ private fun BornoVoiceRoot(
             MainActivity.DEST_THEMES -> viewModel.openSettingsSection(SettingsSection.THEMES)
             MainActivity.DEST_SETTINGS -> viewModel.openSettingsSection(SettingsSection.MENU)
             MainActivity.DEST_CLIPBOARD -> viewModel.openSettingsSection(SettingsSection.CLIPBOARD)
-            MainActivity.DEST_MODEL_SETUP -> viewModel.openModelSetup()
         }
         if (externalDestination != null) {
             onDestinationConsumed()
@@ -125,22 +122,6 @@ private fun BornoVoiceRoot(
             }
         } else {
             pendingVoiceMode = null
-        }
-    }
-
-    val importFilesLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            viewModel.importModelFiles(uris)
-        }
-    }
-
-    val importFolderLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            viewModel.importModelFolder(treeUri)
         }
     }
 
@@ -180,19 +161,6 @@ private fun BornoVoiceRoot(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
-    }
-
-    if (uiState.showModelSetup) {
-        ModelSetupScreen(
-            uiState = uiState,
-            onCopyFromAssets = viewModel::copyModelsFromAssets,
-            onImportFiles = { importFilesLauncher.launch(arrayOf("*/*")) },
-            onImportFolder = { importFolderLauncher.launch(null) },
-            onRescan = viewModel::rescanModelDirectory,
-            onCopyPath = viewModel::copyModelPathToClipboard,
-            onContinueToHome = viewModel::openHome
-        )
-        return
     }
 
     if (uiState.selectedTab == WorkspaceTab.SETTINGS && uiState.settingsSection == SettingsSection.MENU) {
@@ -241,8 +209,6 @@ private fun BornoVoiceRoot(
                 WorkspaceTab.HOME -> {
                     VoiceHomeScreen(
                         uiState = uiState,
-                        onOpenModelSetup = viewModel::openModelSetup,
-                        onCopyModelPath = viewModel::copyModelPathToClipboard,
                         onRequestMicPermission = {
                             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         },
