@@ -17,7 +17,11 @@ import com.offlinevoice.core.keyboard.KeyCornerStyle
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
+import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OutputScriptStyle
+import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
+import com.offlinevoice.core.keyboard.TransliterationEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,6 +56,7 @@ data class VoiceWorkspaceUiState(
     val sessionState: VoiceSessionState = VoiceSessionState.Idle,
     val testPadText: String = "",
     val lastInferenceInfo: String? = null,
+    val voiceTranslationStatus: String? = null,
     val clipboardFilePath: String = "",
     val suggestionFilePath: String = "",
     val lastAutoSaveMs: Long? = null,
@@ -204,40 +209,92 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    fun setVoiceTargetLanguage(code: String) {
+        container.keyboardPreferences.setVoiceTargetLanguage(code)
+    }
+
+    fun setVoiceOutputScriptStyle(style: OutputScriptStyle) {
+        container.keyboardPreferences.setVoiceOutputScriptStyle(style)
+    }
+
     fun cancelListening() {
         speechController.cancel()
-        _uiState.update { it.copy(testPadText = liveCommittedPadPrefix) }
+        _uiState.update { it.copy(testPadText = liveCommittedPadPrefix, voiceTranslationStatus = null) }
     }
 
     private fun startVoiceCapture(mode: VoiceMode) {
         liveCommittedPadPrefix = _uiState.value.testPadText
+        _uiState.update { it.copy(voiceTranslationStatus = null) }
         speechController.startContinuousListening(
             mode = mode,
             settingsProvider = { _uiState.value.settings },
             onPartialResult = { partial ->
+                val kb = _uiState.value.keyboardSettings
                 _uiState.update { prev ->
                     if (partial.isBlank()) {
                         prev.copy(testPadText = liveCommittedPadPrefix)
                     } else {
+                        val displayPartial = if (
+                            kb.voiceTargetLanguageCode == TranslationLanguageCatalog.AUTO_CODE &&
+                            kb.voiceOutputScriptStyle == OutputScriptStyle.ROMANIZED
+                        ) {
+                            TransliterationEngine.toPhoneticRomanized(partial)
+                        } else {
+                            partial
+                        }
                         val spacer = if (liveCommittedPadPrefix.isNotEmpty() && !liveCommittedPadPrefix.last().isWhitespace()) " " else ""
-                        prev.copy(testPadText = liveCommittedPadPrefix + spacer + partial)
+                        prev.copy(testPadText = liveCommittedPadPrefix + spacer + displayPartial)
                     }
                 }
             },
             onSegmentResult = { result ->
-                val settings = _uiState.value.settings
-                val spacer = if (liveCommittedPadPrefix.isNotEmpty() && !liveCommittedPadPrefix.last().isWhitespace()) " " else ""
-                liveCommittedPadPrefix = liveCommittedPadPrefix + spacer + result.formattedText
-                _uiState.update { prev ->
-                    prev.copy(
-                        testPadText = liveCommittedPadPrefix,
-                        lastInferenceInfo = "${result.mode.shortLabel} · Live (${result.inferenceDurationMs} ms)"
-                    )
-                }
-                if (settings.autoCopyToClipboard) {
-                    ClipboardHelper.copyText(appContext, "BornoVoice", result.formattedText)
-                    container.clipboardHistory.addClip(result.formattedText)
-                    container.dataBackupManager.triggerClipboardSaveAsync()
+                viewModelScope.launch {
+                    val settings = _uiState.value.settings
+                    val kb = _uiState.value.keyboardSettings
+                    val targetCode = kb.voiceTargetLanguageCode
+                    val scriptStyle = kb.voiceOutputScriptStyle
+
+                    val finalText: String
+                    val infoLabel: String
+                    if (targetCode != TranslationLanguageCatalog.AUTO_CODE || scriptStyle == OutputScriptStyle.ROMANIZED) {
+                        val outcome = container.translationEngine.translate(
+                            text = result.formattedText,
+                            sourceCode = TranslationLanguageCatalog.AUTO_CODE,
+                            targetCode = targetCode,
+                            scriptStyle = scriptStyle,
+                            onStatus = { status ->
+                                _uiState.update { it.copy(voiceTranslationStatus = status) }
+                            }
+                        )
+                        finalText = outcome.translatedText.ifBlank { result.formattedText }
+                        val srcOpt = TranslationLanguageCatalog.byCode(outcome.detectedSourceCode)
+                        val tgtOpt = TranslationLanguageCatalog.byCode(outcome.targetCode)
+                        val scriptSuffix = if (outcome.appliedStyle == OutputScriptStyle.ROMANIZED) {
+                            " (${tgtOpt.romanizedLabel})"
+                        } else {
+                            ""
+                        }
+                        infoLabel = outcome.errorMessage
+                            ?: "${srcOpt.shortCode} → ${tgtOpt.shortCode}$scriptSuffix · Offline (${result.inferenceDurationMs} ms)"
+                    } else {
+                        finalText = result.formattedText
+                        infoLabel = "${result.mode.shortLabel} · Live (${result.inferenceDurationMs} ms)"
+                    }
+
+                    val spacer = if (liveCommittedPadPrefix.isNotEmpty() && !liveCommittedPadPrefix.last().isWhitespace()) " " else ""
+                    liveCommittedPadPrefix = liveCommittedPadPrefix + spacer + finalText
+                    _uiState.update { prev ->
+                        prev.copy(
+                            testPadText = liveCommittedPadPrefix,
+                            lastInferenceInfo = infoLabel,
+                            voiceTranslationStatus = null
+                        )
+                    }
+                    if (settings.autoCopyToClipboard) {
+                        ClipboardHelper.copyText(appContext, "BornoVoice", finalText)
+                        container.clipboardHistory.addClip(finalText)
+                        container.dataBackupManager.triggerClipboardSaveAsync()
+                    }
                 }
             }
         )
@@ -557,6 +614,17 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     fun clearCustomKeypressSound() {
         container.keyboardPreferences.clearCustomKeypressSound()
         _uiState.update { it.copy(feedbackBanner = "Custom keypress sound removed.") }
+    }
+
+    fun resetKeypressSoundStyle() {
+        container.keyboardPreferences.resetKeypressSoundStyle()
+        val kb = container.keyboardPreferences.settings.value
+        container.feedbackHelper.previewSoundStyle(
+            styleId = KeypressSoundCatalog.DEFAULT_STYLE_ID,
+            volume = kb.keypressSoundVolume.coerceAtLeast(0.5f),
+            customSoundPath = null
+        )
+        _uiState.update { it.copy(feedbackBanner = "Keypress sound reset to original default.") }
     }
 
     fun setHapticEnabled(enabled: Boolean) {

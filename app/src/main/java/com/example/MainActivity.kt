@@ -239,6 +239,8 @@ private fun BornoVoiceRoot(
                             }
                         },
                         onCancelListening = viewModel::cancelListening,
+                        onSelectVoiceTargetLanguage = viewModel::setVoiceTargetLanguage,
+                        onSelectVoiceScriptStyle = viewModel::setVoiceOutputScriptStyle,
                         onToggleAutoPunctuation = viewModel::setAutoPunctuation,
                         onToggleAutoCopy = viewModel::setAutoCopyToClipboard,
                         onDismissBanner = viewModel::dismissBanner
@@ -285,6 +287,7 @@ private fun BornoVoiceRoot(
                                     importCustomSoundLauncher.launch(arrayOf("audio/*"))
                                 },
                                 onClearCustomSound = viewModel::clearCustomKeypressSound,
+                                onResetSoundStyle = viewModel::resetKeypressSoundStyle,
                                 onHapticEnabledChange = viewModel::setHapticEnabled,
                                 onHapticIntensityChange = viewModel::setHapticIntensity,
                                 onKeyPopupChange = viewModel::setKeyPopupEnabled,

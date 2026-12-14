@@ -16,11 +16,14 @@ import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.KeypressSoundCategory
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.SuggestionsBackupData
 import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
+import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
+import com.offlinevoice.core.keyboard.TransliterationEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -490,11 +493,67 @@ class CoreVoicePipelineTest {
             assertEquals("Category $category should have 10 styles", 10, KeypressSoundCatalog.byCategory(category).size)
         }
 
-        // Verify every single one of the 100 profiles synthesizes a valid, audible PCM waveform
+        // Verify every single one of the 100 profiles synthesizes a valid, audible 44.1 kHz PCM & WAV file
+        assertEquals(44100, KeypressSoundCatalog.SAMPLE_RATE_HZ)
         styles.forEach { profile ->
             val pcm = KeypressSoundCatalog.synthesizePcm16(profile)
-            assertTrue("Empty PCM for ${profile.id}", pcm.size >= 220)
-            assertTrue("Silent PCM for ${profile.id}", pcm.any { kotlin.math.abs(it.toInt()) > 500 })
+            assertTrue("Short PCM for ${profile.id}", pcm.size >= 3300)
+            assertTrue("Silent PCM for ${profile.id}", pcm.any { kotlin.math.abs(it.toInt()) > 10000 })
+            val wav = KeypressSoundCatalog.encodeWavBytes(pcm)
+            assertEquals('R'.code.toByte(), wav[0])
+            assertEquals('I'.code.toByte(), wav[1])
+            assertEquals('F'.code.toByte(), wav[2])
+            assertEquals('F'.code.toByte(), wav[3])
+            assertEquals('W'.code.toByte(), wav[8])
+            assertEquals('A'.code.toByte(), wav[9])
+            assertEquals('V'.code.toByte(), wav[10])
+            assertEquals('E'.code.toByte(), wav[11])
+            assertEquals(44 + pcm.size * 2, wav.size)
         }
+    }
+
+    @Test
+    fun transliterationEngineConvertsNativeScriptsToPhoneticEnglish() {
+        val banglish = TransliterationEngine.toPhoneticRomanized("আমি ভালো আছি।", "bn")
+        assertTrue("Expected Banglish output, got: $banglish", banglish.contains("ami") && banglish.contains("bhalo"))
+
+        val hinglish = TransliterationEngine.toPhoneticRomanized("नमस्ते भारत", "hi")
+        assertTrue("Expected Hinglish output, got: $hinglish", hinglish.contains("namaste") && hinglish.contains("bharat"))
+
+        val romaji = TransliterationEngine.toPhoneticRomanized("こんにちは", "ja")
+        assertEquals("konnichiha", romaji)
+
+        val russian = TransliterationEngine.toPhoneticRomanized("Привет", "ru")
+        assertEquals("Privet", russian)
+
+        val korean = TransliterationEngine.toPhoneticRomanized("안녕", "ko")
+        assertEquals("annyeong", korean)
+
+        val arabizi = TransliterationEngine.toPhoneticRomanized("مرحبا", "ar")
+        assertTrue("Expected Arabizi Latin characters, got: $arabizi", arabizi.all { it.code < 128 })
+
+        // Native style keeps original text intact
+        assertEquals(
+            "नमस्ते",
+            TransliterationEngine.formatOutputForScript("नमस्ते", "hi", OutputScriptStyle.NATIVE)
+        )
+        assertEquals("bn", TransliterationEngine.detectScriptLanguageHint("আমি বাংলায় কথা বলি"))
+        assertEquals("hi", TransliterationEngine.detectScriptLanguageHint("मैं हिंदी बोलता हूँ"))
+    }
+
+    @Test
+    fun autoDetectPostProcessorAndLanguageCatalogBehaveConsistently() {
+        assertEquals(
+            "আমি বাড়ি যাচ্ছি।",
+            TextPostProcessor.format("আমি বাড়ি যাচ্ছি", VoiceMode.AUTO_DETECT, autoPunctuation = true)
+        )
+        assertEquals(
+            "How are you?",
+            TextPostProcessor.format("how are you", VoiceMode.AUTO_DETECT, autoPunctuation = true)
+        )
+        assertEquals("auto", TranslationLanguageCatalog.voiceTargetOptions.first().code)
+        assertTrue(TranslationLanguageCatalog.supportedLanguages.any { it.code == "bn" && it.romanizedLabel == "Banglish" })
+        assertTrue(TranslationLanguageCatalog.supportedLanguages.any { it.code == "hi" && it.romanizedLabel == "Hinglish" })
+        assertFalse(TranslationLanguageCatalog.translateTargetOptions.any { it.code == "auto" })
     }
 }

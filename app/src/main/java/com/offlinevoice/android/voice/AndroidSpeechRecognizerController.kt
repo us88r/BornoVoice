@@ -263,8 +263,15 @@ class AndroidSpeechRecognizerController(
     private fun buildIntent(mode: VoiceMode): Intent {
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, mode.localeTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, mode.localeTag)
+            if (mode == VoiceMode.AUTO_DETECT) {
+                // Enable multi-language auto-detection and automatic switching across spoken languages
+                putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION", true)
+                putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", "balanced")
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
+            } else {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, mode.localeTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, mode.localeTag)
+            }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, appContext.packageName)

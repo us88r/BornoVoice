@@ -56,7 +56,7 @@ object KeypressSoundCatalog {
 
     const val DEFAULT_STYLE_ID = "modern_material_tap"
     const val CUSTOM_STYLE_ID = "custom_user_sound"
-    const val SAMPLE_RATE_HZ = 22050
+    const val SAMPLE_RATE_HZ = 44100
 
     val allStyles: List<KeypressSoundProfile> = listOf(
         // 1..10: Mechanical Switches
@@ -199,8 +199,10 @@ object KeypressSoundCatalog {
         sampleRate: Int = SAMPLE_RATE_HZ,
         pitchMultiplier: Float = 1.0f
     ): ShortArray {
-        val totalMs = profile.durationMs + if (profile.secondaryTapDelayMs > 0) profile.secondaryTapDelayMs else 0
-        val sampleCount = ((totalMs * sampleRate) / 1000).coerceIn(220, sampleRate / 4)
+        val coreMs = profile.durationMs + if (profile.secondaryTapDelayMs > 0) profile.secondaryTapDelayMs else 0
+        // Pad to at least 75ms with a clean tail so SoundPool & AudioTrack HALs never truncate short clicks
+        val totalMs = maxOf(75, coreMs + 28)
+        val sampleCount = ((totalMs * sampleRate) / 1000).coerceIn(3300, sampleRate / 2)
         val buffer = FloatArray(sampleCount)
 
         renderTap(
@@ -226,19 +228,66 @@ object KeypressSoundCatalog {
             )
         }
 
-        // Soft saturation & peak normalization so every sound feels balanced and pleasant
+        // Soft saturation & full-headroom peak normalization so every sound is crisp and audible
         var peak = 0.001f
         for (i in buffer.indices) {
             val a = kotlin.math.abs(buffer[i])
             if (a > peak) peak = a
         }
-        val norm = (0.86f / peak).coerceAtMost(1.8f)
+        val norm = (0.95f / peak).coerceAtMost(2.4f)
         val pcm = ShortArray(sampleCount)
         for (i in buffer.indices) {
             val shaped = tanh((buffer[i] * norm).toDouble()).toFloat()
-            pcm[i] = (shaped * 30000f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            pcm[i] = (shaped * 31500f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
         return pcm
+    }
+
+    /**
+     * Wraps a 16-bit mono PCM waveform in a standard 44-byte RIFF/WAVE header for zero-latency SoundPool playback.
+     */
+    fun encodeWavBytes(pcm16: ShortArray, sampleRate: Int = SAMPLE_RATE_HZ): ByteArray {
+        val dataBytes = pcm16.size * 2
+        val byteRate = sampleRate * 2
+        val out = ByteArray(44 + dataBytes)
+
+        fun writeAscii(offset: Int, text: String) {
+            for (i in text.indices) out[offset + i] = text[i].code.toByte()
+        }
+
+        fun writeIntLE(offset: Int, value: Int) {
+            out[offset] = (value and 0xFF).toByte()
+            out[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+            out[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+            out[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+        }
+
+        fun writeShortLE(offset: Int, value: Int) {
+            out[offset] = (value and 0xFF).toByte()
+            out[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        }
+
+        writeAscii(0, "RIFF")
+        writeIntLE(4, 36 + dataBytes)
+        writeAscii(8, "WAVE")
+        writeAscii(12, "fmt ")
+        writeIntLE(16, 16) // PCM chunk size
+        writeShortLE(20, 1) // AudioFormat = PCM
+        writeShortLE(22, 1) // Mono
+        writeIntLE(24, sampleRate)
+        writeIntLE(28, byteRate)
+        writeShortLE(32, 2) // BlockAlign = 2 bytes
+        writeShortLE(34, 16) // BitsPerSample = 16
+        writeAscii(36, "data")
+        writeIntLE(40, dataBytes)
+
+        var pos = 44
+        for (sample in pcm16) {
+            val v = sample.toInt()
+            out[pos++] = (v and 0xFF).toByte()
+            out[pos++] = ((v ushr 8) and 0xFF).toByte()
+        }
+        return out
     }
 
     private fun renderTap(

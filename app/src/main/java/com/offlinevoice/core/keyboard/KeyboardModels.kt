@@ -149,7 +149,13 @@ data class KeyboardSettings(
     val enabledLanguages: List<KeyboardLanguageId> = KeyboardLanguageId.defaultEnabled,
     val activeLanguage: KeyboardLanguageId = KeyboardLanguageId.EN_QWERTY,
     val selectedThemeId: String = "solid_amoled_black",
-    val keyDesign: KeyDesignConfig = KeyDesignConfig()
+    val keyDesign: KeyDesignConfig = KeyDesignConfig(),
+    // Voice Target Language, Script Style & Offline Translation
+    val voiceTargetLanguageCode: String = TranslationLanguageCatalog.AUTO_CODE,
+    val voiceOutputScriptStyle: OutputScriptStyle = OutputScriptStyle.NATIVE,
+    val translateSourceLangCode: String = TranslationLanguageCatalog.AUTO_CODE,
+    val translateTargetLangCode: String = "en",
+    val translateOutputScriptStyle: OutputScriptStyle = OutputScriptStyle.NATIVE,
 ) {
     val effectiveRowHeightDp: Int
         get() = if (customRowHeightDp in MIN_ROW_HEIGHT_DP..MAX_ROW_HEIGHT_DP) {

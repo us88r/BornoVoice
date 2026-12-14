@@ -14,6 +14,8 @@ import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OutputScriptStyle
+import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,11 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_BG_DIM = "custom_bg_dim"
         private const val K_RECENT_EMOJIS = "recent_emojis"
         private const val K_SKIN_TONE = "emoji_skin_tone"
+        private const val K_VOICE_TARGET_LANG = "voice_target_lang_code"
+        private const val K_VOICE_SCRIPT_STYLE = "voice_output_script_style"
+        private const val K_TRANSLATE_SOURCE_LANG = "translate_source_lang_code"
+        private const val K_TRANSLATE_TARGET_LANG = "translate_target_lang_code"
+        private const val K_TRANSLATE_SCRIPT_STYLE = "translate_output_script_style"
     }
 
     private val appContext = context.applicationContext
@@ -334,6 +341,69 @@ class KeyboardPreferencesRepository(context: Context) {
         }
     }
 
+    /**
+     * Restores the original default keypress sound style and removes any custom audio file.
+     */
+    fun resetKeypressSoundStyle() {
+        val currentPath = _settings.value.customKeypressSoundPath
+        if (!currentPath.isNullOrEmpty()) {
+            try {
+                File(currentPath).delete()
+            } catch (_: Exception) {
+            }
+        }
+        updateSettings {
+            it.copy(
+                keypressSoundStyleId = KeypressSoundCatalog.DEFAULT_STYLE_ID,
+                customKeypressSoundPath = null,
+                customKeypressSoundName = null
+            )
+        }
+    }
+
+    fun setVoiceTargetLanguage(code: String) {
+        val normalized = TranslationLanguageCatalog.normalizeCode(code)
+        updateSettings { it.copy(voiceTargetLanguageCode = normalized) }
+    }
+
+    fun setVoiceOutputScriptStyle(style: OutputScriptStyle) {
+        updateSettings { it.copy(voiceOutputScriptStyle = style) }
+    }
+
+    fun setTranslateSourceLanguage(code: String) {
+        val normalized = TranslationLanguageCatalog.normalizeCode(code)
+        updateSettings { it.copy(translateSourceLangCode = normalized) }
+    }
+
+    fun setTranslateTargetLanguage(code: String) {
+        val normalized = TranslationLanguageCatalog.normalizeCode(code)
+            .takeIf { it != TranslationLanguageCatalog.AUTO_CODE } ?: "en"
+        updateSettings { it.copy(translateTargetLangCode = normalized) }
+    }
+
+    fun setTranslateOutputScriptStyle(style: OutputScriptStyle) {
+        updateSettings { it.copy(translateOutputScriptStyle = style) }
+    }
+
+    fun swapTranslateLanguages() {
+        updateSettings { prev ->
+            val currentSrc = prev.translateSourceLangCode
+            val currentTgt = prev.translateTargetLangCode
+            if (currentSrc == TranslationLanguageCatalog.AUTO_CODE) {
+                val fallbackTgt = if (currentTgt == "en") "bn" else "en"
+                prev.copy(
+                    translateSourceLangCode = currentTgt,
+                    translateTargetLangCode = fallbackTgt
+                )
+            } else {
+                prev.copy(
+                    translateSourceLangCode = currentTgt,
+                    translateTargetLangCode = currentSrc
+                )
+            }
+        }
+    }
+
     private fun resolveDisplayName(uri: Uri): String? {
         return try {
             appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -450,6 +520,21 @@ class KeyboardPreferencesRepository(context: Context) {
                 customBackgroundPath = savedBgPath,
                 backgroundBlurRadius = prefs.getFloat(K_BG_BLUR, 0f).coerceIn(0f, 25f),
                 backgroundDimOpacity = prefs.getFloat(K_BG_DIM, 0.45f).coerceIn(0f, 0.9f)
+            ),
+            voiceTargetLanguageCode = TranslationLanguageCatalog.normalizeCode(
+                prefs.getString(K_VOICE_TARGET_LANG, TranslationLanguageCatalog.AUTO_CODE)
+            ),
+            voiceOutputScriptStyle = OutputScriptStyle.fromId(
+                prefs.getString(K_VOICE_SCRIPT_STYLE, OutputScriptStyle.NATIVE.id)
+            ),
+            translateSourceLangCode = TranslationLanguageCatalog.normalizeCode(
+                prefs.getString(K_TRANSLATE_SOURCE_LANG, TranslationLanguageCatalog.AUTO_CODE)
+            ),
+            translateTargetLangCode = TranslationLanguageCatalog.normalizeCode(
+                prefs.getString(K_TRANSLATE_TARGET_LANG, "en")
+            ).takeIf { it != TranslationLanguageCatalog.AUTO_CODE } ?: "en",
+            translateOutputScriptStyle = OutputScriptStyle.fromId(
+                prefs.getString(K_TRANSLATE_SCRIPT_STYLE, OutputScriptStyle.NATIVE.id)
             )
         )
     }
@@ -498,6 +583,11 @@ class KeyboardPreferencesRepository(context: Context) {
             .putString(K_BG_PATH, s.keyDesign.customBackgroundPath)
             .putFloat(K_BG_BLUR, s.keyDesign.backgroundBlurRadius)
             .putFloat(K_BG_DIM, s.keyDesign.backgroundDimOpacity)
+            .putString(K_VOICE_TARGET_LANG, s.voiceTargetLanguageCode)
+            .putString(K_VOICE_SCRIPT_STYLE, s.voiceOutputScriptStyle.id)
+            .putString(K_TRANSLATE_SOURCE_LANG, s.translateSourceLangCode)
+            .putString(K_TRANSLATE_TARGET_LANG, s.translateTargetLangCode)
+            .putString(K_TRANSLATE_SCRIPT_STYLE, s.translateOutputScriptStyle.id)
             .apply()
     }
 }

@@ -21,6 +21,14 @@ enum class VoiceMode(
     ENGLISH_TRANSLATE(
         localeTag = "en-US",
         shortLabel = "English"
+    ),
+
+    /**
+     * Mode 3: Auto-detect spoken language speech recognition, optionally translated into any target language.
+     */
+    AUTO_DETECT(
+        localeTag = "",
+        shortLabel = "Auto Voice"
     )
 }
 

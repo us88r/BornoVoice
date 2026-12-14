@@ -4,82 +4,85 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.SoundPool
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import java.io.File
-import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
- * Ultra-low-latency keypress haptics and 100-style procedural + custom audio sound engine.
- * - Uses cached 16-bit PCM synthesis + low-latency [AudioTrack] voice pool for all 100 built-in styles.
- * - Uses [SoundPool] for user-imported custom audio files (.wav, .mp3, .ogg, .m4a).
- * - Exposes [previewSoundStyle] for instant playback inside the Settings sound selector.
+ * Reliable, low-latency keypress haptics & 100-style + custom audio playback engine.
+ *
+ * Uses [AudioAttributes.USAGE_MEDIA] so both live "Test" previews and real IME keypresses
+ * route through Android's standard Media volume stream (never silently swallowed by muted
+ * system/touch-sounds streams), backed by cached 44.1 kHz RIFF WAV files in [SoundPool] with
+ * [AudioTrack] (`MODE_STREAM`) and [MediaPlayer] fallbacks.
  */
 class KeyboardFeedbackHelper(context: Context) {
 
     companion object {
-        private const val MAX_CACHED_WAVEFORMS = 48
-        private const val ACTIVE_TRACK_POOL_SIZE = 4
+        private const val TAG = "KeyboardFeedbackHelper"
+        private const val SOUND_CACHE_DIR = "keypress_sounds_v2"
+        private const val MAX_LOADED_SOUNDS = 32
     }
 
+    private data class PendingPlay(val volume: Float, val pitch: Float)
+
+    private val appContext = context.applicationContext
+    private val cacheDir: File = File(appContext.cacheDir, SOUND_CACHE_DIR).apply { mkdirs() }
     private val audioExecutor = Executors.newSingleThreadExecutor()
+
     private val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+        val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         vm?.defaultVibrator
     } else {
         @Suppress("DEPRECATION")
-        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
-    private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+    // USAGE_MEDIA routes reliably through the user's Media volume stream on all Android OEMs
+    private val mediaAudioAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
         .build()
 
-    private val pcmCache = object : LinkedHashMap<String, ShortArray>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ShortArray>?): Boolean {
-            return size > MAX_CACHED_WAVEFORMS
-        }
-    }
-
-    private val trackPool = arrayOfNulls<AudioTrack>(ACTIVE_TRACK_POOL_SIZE)
-    private var trackPoolIndex = 0
-
-    // SoundPool for custom user-imported audio files
-    private val customSoundPool: SoundPool = SoundPool.Builder()
-        .setMaxStreams(4)
-        .setAudioAttributes(audioAttributes)
+    private val soundPool: SoundPool = SoundPool.Builder()
+        .setMaxStreams(6)
+        .setAudioAttributes(mediaAudioAttributes)
         .build()
+
+    private val loadedStyleIds = LinkedHashMap<String, Int>(24, 0.75f, true)
+    private val readySoundIds = ConcurrentHashMap.newKeySet<Int>()
+    private val pendingPlays = ConcurrentHashMap<Int, PendingPlay>()
 
     @Volatile
     private var loadedCustomPath: String? = null
     @Volatile
     private var loadedCustomSoundId: Int = 0
     @Volatile
-    private var isCustomSoundReady: Boolean = false
-    @Volatile
-    private var pendingCustomPlayVolume: Float? = null
-    @Volatile
-    private var pendingCustomPlayPitch: Float = 1.0f
+    private var activeMediaPlayer: MediaPlayer? = null
 
     init {
-        customSoundPool.setOnLoadCompleteListener { pool, sampleId, status ->
-            if (status == 0 && sampleId == loadedCustomSoundId) {
-                isCustomSoundReady = true
-                val pendingVol = pendingCustomPlayVolume
-                if (pendingVol != null) {
-                    pendingCustomPlayVolume = null
+        soundPool.setOnLoadCompleteListener { pool, sampleId, status ->
+            if (status == 0) {
+                readySoundIds.add(sampleId)
+                val pending = pendingPlays.remove(sampleId)
+                if (pending != null) {
                     try {
-                        pool.play(sampleId, pendingVol, pendingVol, 1, 0, pendingCustomPlayPitch)
-                    } catch (_: Exception) {
+                        pool.play(sampleId, pending.volume, pending.volume, 1, 0, pending.pitch)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "SoundPool onLoadComplete play failed: ${e.message}")
                     }
                 }
+            } else {
+                pendingPlays.remove(sampleId)
             }
         }
     }
@@ -94,37 +97,29 @@ class KeyboardFeedbackHelper(context: Context) {
                 isSpace -> 0.82f
                 else -> 1.0f
             }
-            val variantKey = when {
-                isDelete -> "del"
-                isSpace -> "spc"
-                else -> "std"
-            }
             playStyleAsync(
                 styleId = settings.keypressSoundStyleId,
                 volume = settings.keypressSoundVolume,
                 customSoundPath = settings.customKeypressSoundPath,
-                pitchMultiplier = pitch,
-                variantKey = variantKey
+                pitchMultiplier = pitch
             )
         }
     }
 
     /**
-     * Plays an immediate, low-latency preview of any of the 100 built-in sound styles
-     * or the user's custom imported audio file.
+     * Plays an immediate preview of any of the 100 built-in sound styles or the user's custom audio file.
      */
     fun previewSoundStyle(
         styleId: String,
-        volume: Float = 0.75f,
+        volume: Float = 0.85f,
         customSoundPath: String? = null
     ) {
-        val safeVol = volume.coerceIn(0.25f, 1.0f)
+        val safeVol = volume.coerceIn(0.35f, 1.0f)
         playStyleAsync(
             styleId = styleId,
             volume = safeVol,
             customSoundPath = customSoundPath,
-            pitchMultiplier = 1.0f,
-            variantKey = "std"
+            pitchMultiplier = 1.0f
         )
     }
 
@@ -132,8 +127,7 @@ class KeyboardFeedbackHelper(context: Context) {
         styleId: String,
         volume: Float,
         customSoundPath: String?,
-        pitchMultiplier: Float,
-        variantKey: String
+        pitchMultiplier: Float
     ) {
         audioExecutor.execute {
             try {
@@ -143,55 +137,89 @@ class KeyboardFeedbackHelper(context: Context) {
                 ) {
                     playCustomSoundLocked(customSoundPath, volume, pitchMultiplier)
                 } else {
-                    playSynthesizedStyleLocked(styleId, volume, pitchMultiplier, variantKey)
+                    playBuiltInStyleLocked(styleId, volume, pitchMultiplier)
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Keypress sound playback error: ${e.message}")
             }
         }
     }
 
-    private fun playCustomSoundLocked(path: String, volume: Float, pitch: Float) {
-        val clampedVol = volume.coerceIn(0.05f, 1.0f)
-        val clampedPitch = pitch.coerceIn(0.75f, 1.25f)
-        if (loadedCustomPath != path || loadedCustomSoundId == 0) {
-            if (loadedCustomSoundId != 0) {
-                try {
-                    customSoundPool.unload(loadedCustomSoundId)
-                } catch (_: Exception) {
-                }
-            }
-            isCustomSoundReady = false
-            loadedCustomPath = path
-            pendingCustomPlayVolume = clampedVol
-            pendingCustomPlayPitch = clampedPitch
-            loadedCustomSoundId = customSoundPool.load(path, 1)
-            return
-        }
-        if (isCustomSoundReady) {
-            customSoundPool.play(loadedCustomSoundId, clampedVol, clampedVol, 1, 0, clampedPitch)
-        } else {
-            pendingCustomPlayVolume = clampedVol
-            pendingCustomPlayPitch = clampedPitch
-        }
-    }
-
-    private fun playSynthesizedStyleLocked(
+    private fun playBuiltInStyleLocked(
         styleId: String,
         volume: Float,
-        pitchMultiplier: Float,
-        variantKey: String
+        pitchMultiplier: Float
     ) {
         val profile = KeypressSoundCatalog.findById(styleId)
-        val cacheKey = "${profile.id}:$variantKey"
-        val pcm = pcmCache[cacheKey] ?: KeypressSoundCatalog.synthesizePcm16(
+        val clampedVol = volume.coerceIn(0.08f, 1.0f)
+        val clampedPitch = pitchMultiplier.coerceIn(0.75f, 1.25f)
+
+        val existingSoundId = loadedStyleIds[profile.id]
+        if (existingSoundId != null && existingSoundId != 0) {
+            if (readySoundIds.contains(existingSoundId)) {
+                val streamId = soundPool.play(existingSoundId, clampedVol, clampedVol, 1, 0, clampedPitch)
+                if (streamId != 0) return
+            } else {
+                pendingPlays[existingSoundId] = PendingPlay(clampedVol, clampedPitch)
+                return
+            }
+        }
+
+        // Synthesize and cache 44.1 kHz RIFF WAV on disk for SoundPool
+        val wavFile = File(cacheDir, "${profile.id}.wav")
+        val pcm: ShortArray? = if (!wavFile.exists() || wavFile.length() < 100L) {
+            val synthesized = KeypressSoundCatalog.synthesizePcm16(
+                profile = profile,
+                sampleRate = KeypressSoundCatalog.SAMPLE_RATE_HZ,
+                pitchMultiplier = 1.0f
+            )
+            runCatching {
+                wavFile.writeBytes(KeypressSoundCatalog.encodeWavBytes(synthesized, KeypressSoundCatalog.SAMPLE_RATE_HZ))
+            }
+            synthesized
+        } else {
+            null
+        }
+
+        if (wavFile.exists() && wavFile.length() >= 100L) {
+            evictOldestLoadedSoundIfNeeded()
+            val newId = soundPool.load(wavFile.absolutePath, 1)
+            if (newId != 0) {
+                loadedStyleIds[profile.id] = newId
+                pendingPlays[newId] = PendingPlay(clampedVol, clampedPitch)
+                return
+            }
+        }
+
+        // Fallback: direct AudioTrack MODE_STREAM on USAGE_MEDIA
+        val fallbackPcm = pcm ?: KeypressSoundCatalog.synthesizePcm16(
             profile = profile,
             sampleRate = KeypressSoundCatalog.SAMPLE_RATE_HZ,
-            pitchMultiplier = pitchMultiplier
-        ).also { pcmCache[cacheKey] = it }
+            pitchMultiplier = clampedPitch
+        )
+        playViaAudioTrackStreamFallback(fallbackPcm, clampedVol)
+    }
 
-        val bufferBytes = pcm.size * 2
-        val builder = AudioTrack.Builder()
-            .setAudioAttributes(audioAttributes)
+    private fun evictOldestLoadedSoundIfNeeded() {
+        while (loadedStyleIds.size >= MAX_LOADED_SOUNDS) {
+            val oldest = loadedStyleIds.entries.firstOrNull() ?: break
+            loadedStyleIds.remove(oldest.key)
+            readySoundIds.remove(oldest.value)
+            pendingPlays.remove(oldest.value)
+            runCatching { soundPool.unload(oldest.value) }
+        }
+    }
+
+    private fun playViaAudioTrackStreamFallback(pcm: ShortArray, volume: Float) {
+        val minBuf = AudioTrack.getMinBufferSize(
+            KeypressSoundCatalog.SAMPLE_RATE_HZ,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(4096)
+        val bufferBytes = maxOf(minBuf, pcm.size * 2)
+
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(mediaAudioAttributes)
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -200,39 +228,82 @@ class KeyboardFeedbackHelper(context: Context) {
                     .build()
             )
             .setBufferSizeInBytes(bufferBytes)
-            .setTransferMode(AudioTrack.MODE_STATIC)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-        }
-
-        val track = builder.build()
         if (track.state != AudioTrack.STATE_INITIALIZED) {
             track.release()
             return
         }
-        val written = track.write(pcm, 0, pcm.size)
-        if (written <= 0) {
-            track.release()
-            return
-        }
-        val gain = volume.coerceIn(0.05f, 1.0f)
-        track.setVolume(gain)
-
-        // Release oldest track slot so rapid typing has polyphony without leaking AudioTrack handles
-        val slot = trackPoolIndex
-        trackPoolIndex = (trackPoolIndex + 1) % ACTIVE_TRACK_POOL_SIZE
-        trackPool[slot]?.let { old ->
-            try {
-                if (old.playState == AudioTrack.PLAYSTATE_PLAYING) {
-                    old.stop()
+        try {
+            track.setVolume(volume.coerceIn(0.08f, 1.0f))
+            track.play()
+            track.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            val sleepMs = ((pcm.size * 1000L) / KeypressSoundCatalog.SAMPLE_RATE_HZ + 40L).coerceIn(80L, 400L)
+            Thread.sleep(sleepMs)
+        } catch (_: Exception) {
+        } finally {
+            runCatching {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.stop()
                 }
-                old.release()
-            } catch (_: Exception) {
+                track.release()
             }
         }
-        trackPool[slot] = track
-        track.play()
+    }
+
+    private fun playCustomSoundLocked(path: String, volume: Float, pitch: Float) {
+        val clampedVol = volume.coerceIn(0.08f, 1.0f)
+        val clampedPitch = pitch.coerceIn(0.75f, 1.25f)
+
+        if (loadedCustomPath != path || loadedCustomSoundId == 0) {
+            if (loadedCustomSoundId != 0) {
+                readySoundIds.remove(loadedCustomSoundId)
+                pendingPlays.remove(loadedCustomSoundId)
+                runCatching { soundPool.unload(loadedCustomSoundId) }
+            }
+            loadedCustomPath = path
+            val soundId = soundPool.load(path, 1)
+            if (soundId != 0) {
+                loadedCustomSoundId = soundId
+                pendingPlays[soundId] = PendingPlay(clampedVol, clampedPitch)
+                return
+            }
+        } else if (readySoundIds.contains(loadedCustomSoundId)) {
+            val streamId = soundPool.play(loadedCustomSoundId, clampedVol, clampedVol, 1, 0, clampedPitch)
+            if (streamId != 0) return
+        } else {
+            pendingPlays[loadedCustomSoundId] = PendingPlay(clampedVol, clampedPitch)
+            return
+        }
+
+        // Fallback via MediaPlayer for longer/unusual custom audio encodings
+        playCustomViaMediaPlayerFallback(path, clampedVol)
+    }
+
+    private fun playCustomViaMediaPlayerFallback(path: String, volume: Float) {
+        try {
+            activeMediaPlayer?.let { prev ->
+                runCatching {
+                    if (prev.isPlaying) prev.stop()
+                    prev.release()
+                }
+            }
+            val player = MediaPlayer().apply {
+                setAudioAttributes(mediaAudioAttributes)
+                setDataSource(path)
+                setVolume(volume, volume)
+                setOnCompletionListener { mp ->
+                    runCatching { mp.release() }
+                    if (activeMediaPlayer === mp) activeMediaPlayer = null
+                }
+                prepare()
+                start()
+            }
+            activeMediaPlayer = player
+        } catch (e: Exception) {
+            Log.w(TAG, "MediaPlayer custom sound fallback failed: ${e.message}")
+        }
     }
 
     private fun triggerHaptic(intensity: Float) {

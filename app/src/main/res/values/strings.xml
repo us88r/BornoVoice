@@ -9,20 +9,24 @@
     <!-- Labels & Buttons -->
     <string name="btn_bangla_speak">বাংলা বলুন</string>
     <string name="btn_english_translate">English Voice</string>
+    <string name="btn_auto_voice">Auto Voice</string>
+    <string name="btn_stop_auto_voice">Stop Listening</string>
+    <string name="btn_select_language">Select Language</string>
     <string name="btn_bangla_type_short">বাংলা টাইপ</string>
     <string name="btn_en_translate_short">English</string>
     <string name="btn_stop_listening">Stop &amp; Transcribe</string>
     <string name="btn_cancel">Cancel</string>
     <string name="status_listening_bangla">Listening (Bangla)…</string>
     <string name="status_listening_english">Listening (English)…</string>
+    <string name="status_listening_auto">Listening (Auto-Detect)…</string>
     <string name="status_processing">Processing speech…</string>
     <string name="status_idle">Ready for voice typing</string>
 
     <!-- Home Screen -->
-    <string name="home_header_subtitle">Multilingual Keyboard &amp; Voice Typing</string>
+    <string name="home_header_subtitle">Multilingual Keyboard, Voice &amp; Offline Translate</string>
     <string name="home_setup_section_title">System Voice Typing</string>
     <string name="home_test_pad_title">Voice Test Pad</string>
-    <string name="home_test_pad_hint">Tap a mic button below and speak in Bangla or English…</string>
+    <string name="home_test_pad_hint">Tap Auto Voice and speak any language — or choose a target output language…</string>
     <string name="home_settings_title">Formatting &amp; Clipboard</string>
     <string name="setting_auto_punctuation_title">Auto-punctuation cleanup</string>
     <string name="setting_auto_punctuation_desc">Formats Bengali dari (।), commas, question marks, and English capitalization.</string>
@@ -31,9 +35,9 @@
 
     <!-- Step-by-step Setup Rows -->
     <string name="setup_mic_title">Microphone Access</string>
-    <string name="setup_mic_desc">Allows built-in Bangla and English voice typing in the test pad and keyboard</string>
+    <string name="setup_mic_desc">Allows auto-detect voice typing in the test pad and keyboard</string>
     <string name="setup_ime_title">Voice Keyboard (IME)</string>
-    <string name="setup_ime_desc">Type directly inside WhatsApp, Facebook, Chrome, or Notes</string>
+    <string name="setup_ime_desc">Type and translate offline directly inside WhatsApp, Chrome, or Notes</string>
 
     <!-- Accessibility Content Descriptions -->
     <string name="cd_copy_text">Copy transcribed text</string>
@@ -41,4 +45,6 @@
     <string name="cd_back">Navigate back</string>
     <string name="cd_mic_bangla">Record Bangla speech</string>
     <string name="cd_mic_english">Record English speech</string>
+    <string name="cd_mic_auto">Record auto-detect voice speech</string>
+    <string name="cd_select_language">Select target output language</string>
 </resources>

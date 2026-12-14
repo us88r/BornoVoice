@@ -45,6 +45,28 @@ object TextPostProcessor {
         return when (mode) {
             VoiceMode.BANGLA_TRANSCRIBE -> formatBangla(text)
             VoiceMode.ENGLISH_TRANSLATE -> formatEnglish(text)
+            VoiceMode.AUTO_DETECT -> formatAutoDetected(text)
+        }
+    }
+
+    private fun formatAutoDetected(input: String): String {
+        if (bengaliCharRegex.containsMatchIn(input)) {
+            return formatBangla(input)
+        }
+        val hasLatinLetters = input.any { it in 'A'..'Z' || it in 'a'..'z' }
+        val hasNonLatinScript = input.any { ch ->
+            val c = ch.code
+            c in 0x0600..0x06FF || c in 0x0900..0x097F || c in 0x0400..0x04FF ||
+                c in 0x3040..0x30FF || c in 0x4E00..0x9FFF || c in 0xAC00..0xD7AF ||
+                c in 0x0A80..0x0CFF
+        }
+        return if (hasLatinLetters && !hasNonLatinScript) {
+            formatEnglish(input)
+        } else {
+            input
+                .replace(spaceBeforePunctRegex, "$1")
+                .replace(multiSpaceRegex, " ")
+                .trim()
         }
     }
 

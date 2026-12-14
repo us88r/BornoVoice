@@ -32,6 +32,7 @@ import com.offlinevoice.core.VoiceSessionState
 fun VoiceMeterStrip(
     sessionState: VoiceSessionState,
     lastInferenceInfo: String?,
+    translationStatus: String? = null,
     modifier: Modifier = Modifier
 ) {
     val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
@@ -51,15 +52,18 @@ fun VoiceMeterStrip(
     ) {
         when (sessionState) {
             is VoiceSessionState.Listening -> {
-                val isBangla = sessionState.mode == VoiceMode.BANGLA_TRANSCRIBE
-                val activeColor = if (isBangla) primaryColor else secondaryColor
+                val activeColor = when (sessionState.mode) {
+                    VoiceMode.ENGLISH_TRANSLATE -> secondaryColor
+                    VoiceMode.BANGLA_TRANSCRIBE, VoiceMode.AUTO_DETECT -> primaryColor
+                }
                 val secondsText = String.format("%.1fs", sessionState.elapsedMs / 1000.0)
+                val label = translationStatus ?: when (sessionState.mode) {
+                    VoiceMode.BANGLA_TRANSCRIBE -> stringResource(R.string.status_listening_bangla)
+                    VoiceMode.ENGLISH_TRANSLATE -> stringResource(R.string.status_listening_english)
+                    VoiceMode.AUTO_DETECT -> stringResource(R.string.status_listening_auto)
+                }
                 Text(
-                    text = if (isBangla) {
-                        stringResource(R.string.status_listening_bangla)
-                    } else {
-                        stringResource(R.string.status_listening_english)
-                    },
+                    text = label,
                     style = MaterialTheme.typography.labelMedium,
                     color = activeColor,
                     maxLines = 1
@@ -88,15 +92,15 @@ fun VoiceMeterStrip(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.2.dp,
-                        color = if (sessionState.mode == VoiceMode.BANGLA_TRANSCRIBE) {
-                            primaryColor
-                        } else {
+                        color = if (sessionState.mode == VoiceMode.ENGLISH_TRANSLATE) {
                             secondaryColor
+                        } else {
+                            primaryColor
                         }
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = stringResource(R.string.status_processing),
+                        text = translationStatus ?: stringResource(R.string.status_processing),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )

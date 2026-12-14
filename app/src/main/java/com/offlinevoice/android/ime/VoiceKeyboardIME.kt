@@ -40,14 +40,19 @@ import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
+import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
+import com.offlinevoice.core.keyboard.TransliterationEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -67,7 +72,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         TOOLS,
         CLIPBOARD,
         EMOJI,
-        THEMES
+        THEMES,
+        VOICE_LANG_PICKER,
+        VOICE_SCRIPT_POPUP,
+        TRANSLATE_SOURCE_PICKER,
+        TRANSLATE_TARGET_PICKER,
+        TRANSLATE_SCRIPT_POPUP
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -99,6 +109,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var isResizeModeActive = false
     private val floatingHitRect = Rect()
 
+    // Gboard-style Offline Translate mode & voice translation state
+    private var isTranslateModeActive = false
+    private val translateInputBuffer = StringBuilder()
+    private val translatePhoneticToken = StringBuilder()
+    private var translateLastOutput: String = ""
+    private var translateHasComposing: Boolean = false
+    private var translateStatusMessage: String? = null
+    private var translateDebounceJob: Job? = null
+    private var voiceTranslationStatus: String? = null
+
     // View references
     private lateinit var rootLayout: LinearLayout
     private lateinit var keyboardFrameWrapper: FrameLayout
@@ -115,6 +135,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private lateinit var voiceProgressBar: ProgressBar
     private lateinit var voiceStopBtn: TextView
     private lateinit var voiceCancelBtn: TextView
+    private lateinit var translateBarHolder: KeyboardTranslateViews.TranslateBarHolder
 
     private lateinit var bodyContainer: FrameLayout
     private lateinit var keyboardCanvasView: KeyboardCanvasView
@@ -122,11 +143,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private lateinit var navBarSpacer: View
     private lateinit var toolsTopBtn: ImageView
     private lateinit var clipboardTopBtn: ImageView
+    private lateinit var translateTopBtn: ImageView
     private lateinit var emojiTopBtn: TextView
     private lateinit var atSymbolTopBtn: TextView
     private lateinit var capsLockTopBtn: TextView
-    private lateinit var banglaVoiceBtn: TextView
-    private lateinit var englishVoiceBtn: TextView
+    private lateinit var autoVoiceMicBtn: TextView
+    private lateinit var voiceSelectLangBtn: TextView
     private lateinit var settingsTopBtn: TextView
 
     override fun onCreate() {
@@ -250,6 +272,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             description = "Clipboard manager"
         ) { togglePanel(ActivePanel.CLIPBOARD) }
 
+        translateTopBtn = createToolbarDrawableBtn(
+            resId = R.drawable.ic_keyboard_translate,
+            description = "Offline real-time translate"
+        ) { toggleTranslateMode() }
+
         emojiTopBtn = createToolbarIconBtn("😊") { togglePanel(ActivePanel.EMOJI) }
 
         atSymbolTopBtn = TextView(this).apply {
@@ -265,7 +292,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             ).apply { marginEnd = dp(3) }
             setOnClickListener {
                 feedbackHelper.triggerKeyFeedback(currentSettings)
-                handleTextInput("@")
+                if (isTranslateModeActive) {
+                    handleTranslateKeyAction(KeyAction.Text("@"))
+                } else {
+                    handleTextInput("@")
+                }
             }
         }
 
@@ -282,11 +313,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             setOnClickListener { toggleAllCapsLock() }
         }
 
-        banglaVoiceBtn = createVoiceToolbarPill("🎤 বাংলা", 0xFF0B6E4F.toInt()) {
-            onVoiceButtonTapped(VoiceMode.BANGLA_TRANSCRIBE)
+        autoVoiceMicBtn = createVoiceToolbarPill("🎤 Auto", 0xFF0B6E4F.toInt()) {
+            onVoiceButtonTapped(VoiceMode.AUTO_DETECT)
         }
-        englishVoiceBtn = createVoiceToolbarPill("🎤 EN", 0xFF2B4C7E.toInt()) {
-            onVoiceButtonTapped(VoiceMode.ENGLISH_TRANSLATE)
+        voiceSelectLangBtn = createVoiceToolbarPill("🌐 Lang", 0xFF2B4C7E.toInt()) {
+            feedbackHelper.triggerKeyFeedback(currentSettings)
+            togglePanel(ActivePanel.VOICE_LANG_PICKER)
         }
 
         settingsTopBtn = createToolbarIconBtn("⚙️") {
@@ -295,14 +327,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         utilityIconsRow.addView(toolsTopBtn)
         utilityIconsRow.addView(clipboardTopBtn)
+        utilityIconsRow.addView(translateTopBtn)
         utilityIconsRow.addView(emojiTopBtn)
         utilityIconsRow.addView(atSymbolTopBtn)
         utilityIconsRow.addView(capsLockTopBtn)
         utilityIconsRow.addView(View(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
         })
-        utilityIconsRow.addView(banglaVoiceBtn)
-        utilityIconsRow.addView(englishVoiceBtn)
+        utilityIconsRow.addView(autoVoiceMicBtn)
+        utilityIconsRow.addView(voiceSelectLangBtn)
         utilityIconsRow.addView(settingsTopBtn)
         utilityIconsScroll.addView(utilityIconsRow)
 
@@ -393,8 +426,42 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         inlineVoiceBar.addView(voiceStopBtn)
         inlineVoiceBar.addView(voiceCancelBtn)
 
+        translateBarHolder = KeyboardTranslateViews.createTranslateBar(
+            context = this,
+            onClose = { exitTranslateMode(commitPending = true) },
+            onPickSourceLang = {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                togglePanel(ActivePanel.TRANSLATE_SOURCE_PICKER)
+            },
+            onSwapLangs = {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                val prefs = BornoVoiceApplication.container(this).keyboardPreferences
+                prefs.swapTranslateLanguages()
+                currentSettings = prefs.settings.value
+                applyThemeStyling()
+                scheduleLiveTranslation()
+            },
+            onPickTargetLang = {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                togglePanel(ActivePanel.TRANSLATE_TARGET_PICKER)
+            },
+            onPickScriptStyle = {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                togglePanel(ActivePanel.TRANSLATE_SCRIPT_POPUP)
+            },
+            onClearBuffer = {
+                feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
+                clearTranslateBuffer(clearHostComposing = true)
+            },
+            onCommitBuffer = {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                commitTranslateBufferToHost(appendSpace = true)
+            }
+        )
+
         topUtilityBar.addView(utilityIconsScroll)
         topUtilityBar.addView(inlineVoiceBar)
+        topUtilityBar.addView(translateBarHolder.root)
         keyboardCardContainer.addView(topUtilityBar)
         keyboardCardContainer.addView(suggestionStripScroll)
 
@@ -587,6 +654,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         editingSuggestionOriginal = null
         editingSuggestionBuffer.clear()
         activeVoiceHasComposing = false
+        voiceTranslationStatus = null
+        translateDebounceJob?.cancel()
+        translateInputBuffer.clear()
+        translatePhoneticToken.clear()
+        translateLastOutput = ""
+        translateHasComposing = false
+        translateStatusMessage = null
+        isTranslateModeActive = false
         isResizeModeActive = false
         activePanel = ActivePanel.KEYBOARD
         currentSettings = container.keyboardPreferences.settings.value
@@ -608,6 +683,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        if (isTranslateModeActive) {
+            exitTranslateMode(commitPending = true)
+        }
         commitComposingIfNeeded()
         if (sessionController.state.value is VoiceSessionState.Listening) {
             sessionController.cancel()
@@ -616,6 +694,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onDestroy() {
         super.onDestroy()
+        translateDebounceJob?.cancel()
         sessionController.release()
         serviceScope.cancel()
     }
@@ -710,12 +789,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val activeBg = currentTheme.accent.toInt()
         val isToolsActive = activePanel == ActivePanel.TOOLS || activePanel == ActivePanel.THEMES || isResizeModeActive
         val isClipActive = activePanel == ActivePanel.CLIPBOARD
+        val isVoiceLangActive = activePanel == ActivePanel.VOICE_LANG_PICKER || activePanel == ActivePanel.VOICE_SCRIPT_POPUP
 
         toolsTopBtn.background = rounded(if (isToolsActive) activeBg else iconBg, 9f)
         toolsTopBtn.setColorFilter(if (isToolsActive) contrastText(activeBg) else currentTheme.keyText.toInt())
 
         clipboardTopBtn.background = rounded(if (isClipActive) activeBg else iconBg, 9f)
         clipboardTopBtn.setColorFilter(if (isClipActive) contrastText(activeBg) else currentTheme.keyText.toInt())
+
+        translateTopBtn.background = rounded(if (isTranslateModeActive) activeBg else iconBg, 9f)
+        translateTopBtn.setColorFilter(if (isTranslateModeActive) contrastText(activeBg) else currentTheme.keyText.toInt())
 
         val isCapsOn = currentSettings.allCapsLock || currentLayer == KeyboardLayer.CAPS_LOCK
         capsLockTopBtn.text = if (isCapsOn) "CAPS ON" else "CAPS"
@@ -729,6 +812,37 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         atSymbolTopBtn.background = rounded(iconBg, 9f)
         emojiTopBtn.background = rounded(if (activePanel == ActivePanel.EMOJI) activeBg else iconBg, 9f)
         settingsTopBtn.background = rounded(iconBg, 9f)
+
+        // Update Voice Target Language pill label (e.g., "🌐 Lang", "🌐 HI", "🌐 HI·Ph")
+        val targetLangOpt = TranslationLanguageCatalog.byCode(currentSettings.voiceTargetLanguageCode)
+        val langPillLabel = when {
+            targetLangOpt.code == TranslationLanguageCatalog.AUTO_CODE -> "🌐 Lang"
+            currentSettings.voiceOutputScriptStyle == OutputScriptStyle.ROMANIZED -> "🌐 ${targetLangOpt.shortCode}·Ph"
+            else -> "🌐 ${targetLangOpt.shortCode}"
+        }
+        voiceSelectLangBtn.text = langPillLabel
+        voiceSelectLangBtn.background = rounded(
+            if (isVoiceLangActive) activeBg else 0xFF2B4C7E.toInt(),
+            10f
+        )
+        voiceSelectLangBtn.setTextColor(if (isVoiceLangActive) contrastText(activeBg) else 0xFFFFFFFF.toInt())
+
+        if (::translateBarHolder.isInitialized) {
+            val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
+            translateBarHolder.root.visibility = if (isTranslateModeActive && !voiceBusy) View.VISIBLE else View.GONE
+            if (isTranslateModeActive) {
+                KeyboardTranslateViews.styleTranslateBar(
+                    context = this,
+                    holder = translateBarHolder,
+                    theme = currentTheme,
+                    sourceCode = currentSettings.translateSourceLangCode,
+                    targetCode = currentSettings.translateTargetLangCode,
+                    scriptStyle = currentSettings.translateOutputScriptStyle,
+                    inputBuffer = currentTranslateDisplayBuffer(),
+                    statusMessage = translateStatusMessage
+                )
+            }
+        }
 
         // Blend system navigation bar appearance cleanly with the active keyboard theme
         window?.window?.let { imeWindow ->
@@ -832,7 +946,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             isDockedBottom = safeLiftDp <= 0
         )
 
-        listOf<View>(toolsTopBtn, clipboardTopBtn, emojiTopBtn, atSymbolTopBtn, settingsTopBtn).forEach { btn ->
+        listOf<View>(toolsTopBtn, clipboardTopBtn, translateTopBtn, emojiTopBtn, atSymbolTopBtn, settingsTopBtn).forEach { btn ->
             val lp = btn.layoutParams
             if (lp.width != iconPx || lp.height != iconPx) {
                 lp.width = iconPx
@@ -846,8 +960,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             capsLockTopBtn.layoutParams = capsLp
         }
         val voiceTextSp = (11.5f * barScale).coerceAtLeast(9.8f)
-        banglaVoiceBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, voiceTextSp)
-        englishVoiceBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, voiceTextSp)
+        autoVoiceMicBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, voiceTextSp)
+        voiceSelectLangBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, voiceTextSp)
         capsLockTopBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, (10.5f * barScale).coerceAtLeast(9f))
     }
 
@@ -972,6 +1086,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
         if (actionSuggestionWord != null) {
             actionSuggestionWord = null
+        }
+
+        // When Gboard-style Translate bar is active, route keystrokes into the live translate buffer
+        if (isTranslateModeActive && activePanel == ActivePanel.KEYBOARD) {
+            if (handleTranslateKeyAction(action)) return
         }
 
         val ic = currentInputConnection ?: return
@@ -1133,6 +1252,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (editingSuggestionOriginal != null) {
             editingSuggestionBuffer.clear()
             refreshSuggestionsUI()
+            return
+        }
+        if (isTranslateModeActive && activePanel == ActivePanel.KEYBOARD) {
+            if (translatePhoneticToken.isNotEmpty()) {
+                translatePhoneticToken.clear()
+            } else {
+                var idx = translateInputBuffer.length - 1
+                while (idx >= 0 && translateInputBuffer[idx].isWhitespace()) idx--
+                while (idx >= 0 && !translateInputBuffer[idx].isWhitespace()) idx--
+                translateInputBuffer.setLength((idx + 1).coerceAtLeast(0))
+            }
+            feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
+            refreshTranslateBarUi()
+            scheduleLiveTranslation()
             return
         }
         val ic = currentInputConnection ?: return
@@ -1475,6 +1608,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
         // Universal compatibility: never hide suggestions based on EditorInfo.inputType
         val shouldShow = !voiceBusy &&
+            !isTranslateModeActive &&
             activePanel == ActivePanel.KEYBOARD &&
             (currentSettings.showSuggestionStrip ||
                 composingBuffer.isNotEmpty() ||
@@ -1750,6 +1884,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun startVoiceListening(mode: VoiceMode) {
         val container = BornoVoiceApplication.container(this)
         activeVoiceHasComposing = false
+        voiceTranslationStatus = null
         sessionController.startContinuousListening(
             mode = mode,
             settingsProvider = { container.settingsRepository.currentSettings() },
@@ -1768,27 +1903,69 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         ""
                     }
                     val spacer = if (!activeVoiceHasComposing && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
-                    ic.setComposingText(spacer + partial, 1)
+                    val previewText = if (
+                        currentSettings.voiceTargetLanguageCode == TranslationLanguageCatalog.AUTO_CODE &&
+                        currentSettings.voiceOutputScriptStyle == OutputScriptStyle.ROMANIZED
+                    ) {
+                        TransliterationEngine.toPhoneticRomanized(partial)
+                    } else {
+                        partial
+                    }
+                    ic.setComposingText(spacer + previewText, 1)
                     activeVoiceHasComposing = true
                 }
             },
             onSegmentResult = { result ->
-                val ic = currentInputConnection
-                if (ic != null) {
-                    val before = if (!activeVoiceHasComposing) {
-                        ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-                    } else {
-                        ""
-                    }
-                    val spacer = if (!activeVoiceHasComposing && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
-                    ic.commitText("$spacer${result.formattedText} ", 1)
-                    activeVoiceHasComposing = false
-                }
                 serviceScope.launch {
+                    val targetCode = if (isTranslateModeActive) {
+                        currentSettings.translateTargetLangCode
+                    } else {
+                        currentSettings.voiceTargetLanguageCode
+                    }
+                    val scriptStyle = if (isTranslateModeActive) {
+                        currentSettings.translateOutputScriptStyle
+                    } else {
+                        currentSettings.voiceOutputScriptStyle
+                    }
+                    val finalText = if (
+                        targetCode != TranslationLanguageCatalog.AUTO_CODE ||
+                        scriptStyle == OutputScriptStyle.ROMANIZED
+                    ) {
+                        val outcome = container.translationEngine.translate(
+                            text = result.formattedText,
+                            sourceCode = TranslationLanguageCatalog.AUTO_CODE,
+                            targetCode = targetCode,
+                            scriptStyle = scriptStyle,
+                            onStatus = { status ->
+                                serviceScope.launch {
+                                    voiceTranslationStatus = status
+                                    if (::voiceStatusText.isInitialized) {
+                                        voiceStatusText.text = status
+                                    }
+                                }
+                            }
+                        )
+                        voiceTranslationStatus = null
+                        outcome.translatedText.ifBlank { result.formattedText }
+                    } else {
+                        result.formattedText
+                    }
+
+                    val ic = currentInputConnection
+                    if (ic != null) {
+                        val before = if (!activeVoiceHasComposing) {
+                            ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                        } else {
+                            ""
+                        }
+                        val spacer = if (!activeVoiceHasComposing && before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
+                        ic.commitText("$spacer$finalText ", 1)
+                        activeVoiceHasComposing = false
+                    }
                     val settings = container.settingsRepository.currentSettings()
                     if (settings.autoCopyToClipboard) {
-                        ClipboardHelper.copyText(this@VoiceKeyboardIME, "BornoVoice", result.formattedText)
-                        container.clipboardHistory.addClip(result.formattedText)
+                        ClipboardHelper.copyText(this@VoiceKeyboardIME, "BornoVoice", finalText)
+                        container.clipboardHistory.addClip(finalText)
                     }
                 }
             },
@@ -1797,6 +1974,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     currentInputConnection?.finishComposingText()
                     activeVoiceHasComposing = false
                 }
+                voiceTranslationStatus = null
                 showInlineVoiceError(msg)
             }
         )
@@ -1809,6 +1987,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun showInlineVoiceError(message: String) {
         utilityIconsScroll.visibility = View.GONE
         suggestionStripScroll.visibility = View.GONE
+        if (::translateBarHolder.isInitialized) {
+            translateBarHolder.root.visibility = View.GONE
+        }
         inlineVoiceBar.visibility = View.VISIBLE
         voiceProgressBar.visibility = View.GONE
         voiceWaveformView.visibility = View.GONE
@@ -1830,12 +2011,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             is VoiceSessionState.Idle -> {
                 inlineVoiceBar.visibility = View.GONE
                 utilityIconsScroll.visibility = View.VISIBLE
+                if (::translateBarHolder.isInitialized) {
+                    translateBarHolder.root.visibility = if (isTranslateModeActive) View.VISIBLE else View.GONE
+                }
                 refreshSuggestionsUI()
             }
 
             is VoiceSessionState.Listening -> {
                 utilityIconsScroll.visibility = View.GONE
                 suggestionStripScroll.visibility = View.GONE
+                if (::translateBarHolder.isInitialized) {
+                    translateBarHolder.root.visibility = View.GONE
+                }
                 inlineVoiceBar.visibility = View.VISIBLE
                 voiceProgressBar.visibility = View.GONE
                 voiceWaveformView.visibility = View.VISIBLE
@@ -1847,20 +2034,28 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     LinearLayout.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(8) }
                 voiceStatusText.maxLines = 1
-                val isBangla = state.mode == VoiceMode.BANGLA_TRANSCRIBE
-                voiceWaveformView.setBarColor(if (isBangla) 0xFF34D399.toInt() else 0xFF7AA2F7.toInt())
+                val targetOpt = TranslationLanguageCatalog.byCode(currentSettings.voiceTargetLanguageCode)
+                val badge = when {
+                    voiceTranslationStatus != null -> voiceTranslationStatus!!
+                    targetOpt.code == TranslationLanguageCatalog.AUTO_CODE ->
+                        String.format("Auto %.1fs", state.elapsedMs / 1000.0)
+                    currentSettings.voiceOutputScriptStyle == OutputScriptStyle.ROMANIZED ->
+                        String.format("→ %s %.1fs", targetOpt.romanizedLabel, state.elapsedMs / 1000.0)
+                    else ->
+                        String.format("→ %s %.1fs", targetOpt.shortCode, state.elapsedMs / 1000.0)
+                }
+                voiceWaveformView.setBarColor(0xFF34D399.toInt())
                 voiceWaveformView.updateLevels(state.waveformBars)
                 voiceStatusText.setTextColor(currentTheme.keyText.toInt())
-                voiceStatusText.text = String.format(
-                    "%s %.1fs",
-                    if (isBangla) "বাংলা" else "EN",
-                    state.elapsedMs / 1000.0
-                )
+                voiceStatusText.text = badge
             }
 
             is VoiceSessionState.Processing -> {
                 utilityIconsScroll.visibility = View.GONE
                 suggestionStripScroll.visibility = View.GONE
+                if (::translateBarHolder.isInitialized) {
+                    translateBarHolder.root.visibility = View.GONE
+                }
                 inlineVoiceBar.visibility = View.VISIBLE
                 voiceWaveformView.visibility = View.GONE
                 voiceProgressBar.visibility = View.VISIBLE
@@ -1873,13 +2068,266 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 ).apply { marginEnd = dp(8) }
                 voiceStatusText.maxLines = 1
                 voiceStatusText.setTextColor(currentTheme.accent.toInt())
-                voiceStatusText.text = "Processing speech…"
+                voiceStatusText.text = voiceTranslationStatus ?: "Translating speech…"
             }
 
             is VoiceSessionState.Error -> {
                 showInlineVoiceError(state.message)
             }
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Gboard-Style On-Device Offline Real-Time Translation Mode
+    // -------------------------------------------------------------------------
+
+    private fun toggleTranslateMode() {
+        if (isTranslateModeActive) {
+            exitTranslateMode(commitPending = true)
+        } else {
+            commitComposingIfNeeded()
+            isTranslateModeActive = true
+            isResizeModeActive = false
+            activePanel = ActivePanel.KEYBOARD
+            translateInputBuffer.clear()
+            translatePhoneticToken.clear()
+            translateLastOutput = ""
+            translateHasComposing = false
+            translateStatusMessage = "Offline ML Kit · Type to translate live"
+            applyThemeStyling()
+            renderActiveBodyPanel()
+            refreshSuggestionsUI()
+        }
+    }
+
+    private fun exitTranslateMode(commitPending: Boolean) {
+        translateDebounceJob?.cancel()
+        if (commitPending) {
+            commitTranslateBufferToHost(appendSpace = false)
+        } else {
+            clearTranslateBuffer(clearHostComposing = true)
+        }
+        isTranslateModeActive = false
+        translateStatusMessage = null
+        if (activePanel == ActivePanel.TRANSLATE_SOURCE_PICKER ||
+            activePanel == ActivePanel.TRANSLATE_TARGET_PICKER ||
+            activePanel == ActivePanel.TRANSLATE_SCRIPT_POPUP
+        ) {
+            activePanel = ActivePanel.KEYBOARD
+        }
+        if (::rootLayout.isInitialized) {
+            applyThemeStyling()
+            renderActiveBodyPanel()
+            refreshSuggestionsUI()
+        }
+    }
+
+    private fun currentTranslateDisplayBuffer(): String {
+        if (translatePhoneticToken.isEmpty()) return translateInputBuffer.toString()
+        val converted = PhoneticEngine.primaryConversion(
+            translatePhoneticToken.toString(),
+            currentSettings.activeLanguage
+        )
+        return translateInputBuffer.toString() + converted
+    }
+
+    private fun flushTranslatePhoneticToken() {
+        if (translatePhoneticToken.isNotEmpty()) {
+            val converted = PhoneticEngine.primaryConversion(
+                translatePhoneticToken.toString(),
+                currentSettings.activeLanguage
+            )
+            translateInputBuffer.append(converted)
+            translatePhoneticToken.clear()
+        }
+    }
+
+    private fun handleTranslateKeyAction(action: KeyAction): Boolean {
+        return when (action) {
+            is KeyAction.Text -> {
+                val out = action.output
+                if (currentSettings.activeLanguage.isPhonetic && out.length == 1 && out[0].isLetter()) {
+                    translatePhoneticToken.append(out)
+                } else {
+                    flushTranslatePhoneticToken()
+                    translateInputBuffer.append(out)
+                }
+                if (currentLayer == KeyboardLayer.SHIFT) {
+                    currentLayer = KeyboardLayer.NORMAL
+                    keyboardCanvasView.applyState(currentSettings, currentLayer)
+                }
+                refreshTranslateBarUi()
+                scheduleLiveTranslation()
+                true
+            }
+            KeyAction.Space -> {
+                flushTranslatePhoneticToken()
+                translateInputBuffer.append(' ')
+                refreshTranslateBarUi()
+                scheduleLiveTranslation()
+                true
+            }
+            KeyAction.Backspace -> {
+                if (translatePhoneticToken.isNotEmpty()) {
+                    translatePhoneticToken.deleteCharAt(translatePhoneticToken.length - 1)
+                } else if (translateInputBuffer.isNotEmpty()) {
+                    translateInputBuffer.deleteCharAt(translateInputBuffer.length - 1)
+                } else {
+                    // Forward backspace to host app when translate input is empty
+                    currentInputConnection?.deleteSurroundingText(1, 0)
+                    return true
+                }
+                refreshTranslateBarUi()
+                scheduleLiveTranslation()
+                true
+            }
+            KeyAction.Enter -> {
+                flushTranslatePhoneticToken()
+                val textNow = translateInputBuffer.toString().trim()
+                if (textNow.isEmpty()) {
+                    return false
+                }
+                commitTranslateBufferToHost(appendSpace = true)
+                true
+            }
+            KeyAction.Shift,
+            KeyAction.ToggleSymbols,
+            KeyAction.ToggleSymbolsAlt,
+            KeyAction.Globe -> false
+            KeyAction.Emoji -> {
+                flushTranslatePhoneticToken()
+                togglePanel(ActivePanel.EMOJI)
+                true
+            }
+        }
+    }
+
+    private fun clearTranslateBuffer(clearHostComposing: Boolean) {
+        translateDebounceJob?.cancel()
+        translateInputBuffer.clear()
+        translatePhoneticToken.clear()
+        translateLastOutput = ""
+        translateStatusMessage = null
+        if (clearHostComposing && translateHasComposing) {
+            currentInputConnection?.setComposingText("", 1)
+            currentInputConnection?.finishComposingText()
+            translateHasComposing = false
+        }
+        refreshTranslateBarUi()
+    }
+
+    private fun commitTranslateBufferToHost(appendSpace: Boolean) {
+        flushTranslatePhoneticToken()
+        val raw = translateInputBuffer.toString().trim()
+        if (raw.isEmpty()) {
+            clearTranslateBuffer(clearHostComposing = true)
+            return
+        }
+        val ic = currentInputConnection
+        val readyOutput = translateLastOutput.trim()
+        if (readyOutput.isNotEmpty()) {
+            val suffix = if (appendSpace) " " else ""
+            ic?.commitText(readyOutput + suffix, 1)
+            translateHasComposing = false
+            translateInputBuffer.clear()
+            translatePhoneticToken.clear()
+            translateLastOutput = ""
+            translateStatusMessage = "Committed"
+            refreshTranslateBarUi()
+            return
+        }
+
+        // If user tapped Enter before debounce finished, translate immediately and commit
+        val container = BornoVoiceApplication.container(this)
+        translateDebounceJob?.cancel()
+        translateDebounceJob = serviceScope.launch {
+            val outcome = container.translationEngine.translate(
+                text = raw,
+                sourceCode = currentSettings.translateSourceLangCode,
+                targetCode = currentSettings.translateTargetLangCode,
+                scriptStyle = currentSettings.translateOutputScriptStyle,
+                onStatus = { status ->
+                    serviceScope.launch {
+                        translateStatusMessage = status
+                        refreshTranslateBarUi()
+                    }
+                }
+            )
+            val suffix = if (appendSpace) " " else ""
+            val output = outcome.translatedText.ifBlank { raw }
+            currentInputConnection?.commitText(output + suffix, 1)
+            translateHasComposing = false
+            translateInputBuffer.clear()
+            translatePhoneticToken.clear()
+            translateLastOutput = ""
+            translateStatusMessage = outcome.errorMessage
+            refreshTranslateBarUi()
+        }
+    }
+
+    private fun scheduleLiveTranslation() {
+        translateDebounceJob?.cancel()
+        val sourceText = currentTranslateDisplayBuffer().trim()
+        if (sourceText.isEmpty()) {
+            translateLastOutput = ""
+            translateStatusMessage = null
+            if (translateHasComposing) {
+                currentInputConnection?.setComposingText("", 1)
+                currentInputConnection?.finishComposingText()
+                translateHasComposing = false
+            }
+            refreshTranslateBarUi()
+            return
+        }
+
+        val container = BornoVoiceApplication.container(this)
+        translateDebounceJob = serviceScope.launch {
+            delay(220L)
+            val outcome = container.translationEngine.translate(
+                text = sourceText,
+                sourceCode = currentSettings.translateSourceLangCode,
+                targetCode = currentSettings.translateTargetLangCode,
+                scriptStyle = currentSettings.translateOutputScriptStyle,
+                onStatus = { status ->
+                    serviceScope.launch {
+                        translateStatusMessage = status
+                        refreshTranslateBarUi()
+                    }
+                }
+            )
+            if (!isTranslateModeActive) return@launch
+            translateLastOutput = outcome.translatedText
+            val detected = TranslationLanguageCatalog.byCode(outcome.detectedSourceCode)
+            val target = TranslationLanguageCatalog.byCode(outcome.targetCode)
+            val scriptTag = if (outcome.appliedStyle == OutputScriptStyle.ROMANIZED) {
+                " (${target.romanizedLabel})"
+            } else {
+                ""
+            }
+            translateStatusMessage = outcome.errorMessage
+                ?: "${detected.shortCode} → ${target.shortCode}$scriptTag"
+            refreshTranslateBarUi()
+
+            val ic = currentInputConnection
+            if (ic != null && outcome.translatedText.isNotEmpty()) {
+                ic.setComposingText(outcome.translatedText, 1)
+                translateHasComposing = true
+            }
+        }
+    }
+
+    private fun refreshTranslateBarUi() {
+        if (!::translateBarHolder.isInitialized || !isTranslateModeActive) return
+        KeyboardTranslateViews.styleTranslateBar(
+            context = this,
+            holder = translateBarHolder,
+            theme = currentTheme,
+            sourceCode = currentSettings.translateSourceLangCode,
+            targetCode = currentSettings.translateTargetLangCode,
+            scriptStyle = currentSettings.translateOutputScriptStyle,
+            inputBuffer = currentTranslateDisplayBuffer(),
+            statusMessage = translateStatusMessage
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -2036,6 +2484,147 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     },
                     onOpenFullGallery = {
                         openAppDestination(MainActivity.DEST_THEMES)
+                    },
+                    onClose = {
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    }
+                )
+                bodyContainer.addView(panel)
+            }
+
+            ActivePanel.VOICE_LANG_PICKER -> {
+                val panel = KeyboardTranslateViews.buildLanguagePickerPanel(
+                    context = this,
+                    theme = currentTheme,
+                    title = "Voice Output Language",
+                    subtitle = "Speak any language — output automatically translates offline",
+                    options = TranslationLanguageCatalog.voiceTargetOptions,
+                    selectedCode = currentSettings.voiceTargetLanguageCode,
+                    onSelect = { opt ->
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        container.keyboardPreferences.setVoiceTargetLanguage(opt.code)
+                        currentSettings = container.keyboardPreferences.settings.value
+                        if (opt.code == TranslationLanguageCatalog.AUTO_CODE) {
+                            activePanel = ActivePanel.KEYBOARD
+                        } else {
+                            // Immediately show Native vs. Phonetic/English script popup
+                            activePanel = ActivePanel.VOICE_SCRIPT_POPUP
+                        }
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    },
+                    onClose = {
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    }
+                )
+                bodyContainer.addView(panel)
+            }
+
+            ActivePanel.VOICE_SCRIPT_POPUP -> {
+                val lang = TranslationLanguageCatalog.byCode(currentSettings.voiceTargetLanguageCode)
+                val panel = KeyboardTranslateViews.buildScriptStylePopupPanel(
+                    context = this,
+                    theme = currentTheme,
+                    language = lang,
+                    currentStyle = currentSettings.voiceOutputScriptStyle,
+                    contextHint = "Choose how voice typing writes ${lang.displayName}:",
+                    onSelectStyle = { style ->
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        container.keyboardPreferences.setVoiceOutputScriptStyle(style)
+                        currentSettings = container.keyboardPreferences.settings.value
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    },
+                    onBackToLanguages = {
+                        activePanel = ActivePanel.VOICE_LANG_PICKER
+                        renderActiveBodyPanel()
+                    },
+                    onClose = {
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    }
+                )
+                bodyContainer.addView(panel)
+            }
+
+            ActivePanel.TRANSLATE_SOURCE_PICKER -> {
+                val panel = KeyboardTranslateViews.buildLanguagePickerPanel(
+                    context = this,
+                    theme = currentTheme,
+                    title = "Translate From",
+                    subtitle = "Auto Detect identifies your language automatically",
+                    options = TranslationLanguageCatalog.translateSourceOptions,
+                    selectedCode = currentSettings.translateSourceLangCode,
+                    onSelect = { opt ->
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        container.keyboardPreferences.setTranslateSourceLanguage(opt.code)
+                        currentSettings = container.keyboardPreferences.settings.value
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                        scheduleLiveTranslation()
+                    },
+                    onClose = {
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    }
+                )
+                bodyContainer.addView(panel)
+            }
+
+            ActivePanel.TRANSLATE_TARGET_PICKER -> {
+                val panel = KeyboardTranslateViews.buildLanguagePickerPanel(
+                    context = this,
+                    theme = currentTheme,
+                    title = "Translate To",
+                    subtitle = "100% free offline on-device ML Kit translation",
+                    options = TranslationLanguageCatalog.translateTargetOptions,
+                    selectedCode = currentSettings.translateTargetLangCode,
+                    onSelect = { opt ->
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        container.keyboardPreferences.setTranslateTargetLanguage(opt.code)
+                        currentSettings = container.keyboardPreferences.settings.value
+                        activePanel = ActivePanel.TRANSLATE_SCRIPT_POPUP
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                        scheduleLiveTranslation()
+                    },
+                    onClose = {
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                    }
+                )
+                bodyContainer.addView(panel)
+            }
+
+            ActivePanel.TRANSLATE_SCRIPT_POPUP -> {
+                val lang = TranslationLanguageCatalog.byCode(currentSettings.translateTargetLangCode)
+                val panel = KeyboardTranslateViews.buildScriptStylePopupPanel(
+                    context = this,
+                    theme = currentTheme,
+                    language = lang,
+                    currentStyle = currentSettings.translateOutputScriptStyle,
+                    contextHint = "Choose how translated ${lang.displayName} is typed:",
+                    onSelectStyle = { style ->
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        container.keyboardPreferences.setTranslateOutputScriptStyle(style)
+                        currentSettings = container.keyboardPreferences.settings.value
+                        activePanel = ActivePanel.KEYBOARD
+                        applyThemeStyling()
+                        renderActiveBodyPanel()
+                        scheduleLiveTranslation()
+                    },
+                    onBackToLanguages = {
+                        activePanel = ActivePanel.TRANSLATE_TARGET_PICKER
+                        renderActiveBodyPanel()
                     },
                     onClose = {
                         activePanel = ActivePanel.KEYBOARD

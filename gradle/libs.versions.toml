@@ -42,6 +42,8 @@ credentials = "1.5.0"
 googleid = "1.1.1"
 sherpaOnnx = "8.6.10"
 documentfile = "1.0.1"
+mlkitTranslate = "17.0.3"
+mlkitLanguageId = "17.0.6"
 
 
 [libraries]
@@ -98,6 +100,8 @@ androidx-credentials-play-services = { group = "androidx.credentials", name = "c
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
 sherpa-onnx = { group = "com.bihe0832.android", name = "lib-sherpa-onnx", version.ref = "sherpaOnnx" }
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
+mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
+mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.ref = "mlkitLanguageId" }
 
 
 [plugins]

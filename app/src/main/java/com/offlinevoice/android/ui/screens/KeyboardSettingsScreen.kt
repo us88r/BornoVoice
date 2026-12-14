@@ -343,6 +343,7 @@ fun KeyboardPreferencesScreen(
     onPreviewSoundStyle: (String) -> Unit,
     onImportCustomSound: () -> Unit,
     onClearCustomSound: () -> Unit,
+    onResetSoundStyle: () -> Unit,
     onHapticEnabledChange: (Boolean) -> Unit,
     onHapticIntensityChange: (Float) -> Unit,
     onKeyPopupChange: (Boolean) -> Unit,
@@ -369,6 +370,7 @@ fun KeyboardPreferencesScreen(
             onPreviewStyle = onPreviewSoundStyle,
             onImportCustomSound = onImportCustomSound,
             onClearCustomSound = onClearCustomSound,
+            onResetSoundStyle = onResetSoundStyle,
             onDismiss = { showSoundPickerDialog = false }
         )
     }

@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Translate
@@ -43,6 +45,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,8 +60,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.offlinevoice.android.ui.VoiceWorkspaceUiState
 import com.offlinevoice.android.ui.components.VoiceMeterStrip
+import com.offlinevoice.android.ui.components.VoiceScriptStylePopupDialog
+import com.offlinevoice.android.ui.components.VoiceTargetLanguagePickerDialog
 import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
+import com.offlinevoice.core.keyboard.OutputScriptStyle
+import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
 
 @Composable
 fun VoiceHomeScreen(
@@ -68,10 +78,44 @@ fun VoiceHomeScreen(
     onCopyTestPad: () -> Unit,
     onMicModePressed: (VoiceMode) -> Unit,
     onCancelListening: () -> Unit,
+    onSelectVoiceTargetLanguage: (String) -> Unit,
+    onSelectVoiceScriptStyle: (OutputScriptStyle) -> Unit,
     onToggleAutoPunctuation: (Boolean) -> Unit,
     onToggleAutoCopy: (Boolean) -> Unit,
     onDismissBanner: () -> Unit
 ) {
+    var showLanguagePickerDialog by remember { mutableStateOf(false) }
+    var showScriptStylePopup by remember { mutableStateOf(false) }
+
+    val activeTargetLang = remember(uiState.keyboardSettings.voiceTargetLanguageCode) {
+        TranslationLanguageCatalog.byCode(uiState.keyboardSettings.voiceTargetLanguageCode)
+    }
+
+    if (showLanguagePickerDialog) {
+        VoiceTargetLanguagePickerDialog(
+            selectedCode = uiState.keyboardSettings.voiceTargetLanguageCode,
+            onSelectLanguage = { chosen ->
+                onSelectVoiceTargetLanguage(chosen.code)
+                showLanguagePickerDialog = false
+                if (chosen.code != TranslationLanguageCatalog.AUTO_CODE) {
+                    showScriptStylePopup = true
+                }
+            },
+            onDismiss = { showLanguagePickerDialog = false }
+        )
+    }
+
+    if (showScriptStylePopup) {
+        VoiceScriptStylePopupDialog(
+            language = activeTargetLang,
+            selectedStyle = uiState.keyboardSettings.voiceOutputScriptStyle,
+            onSelectStyle = { style ->
+                onSelectVoiceScriptStyle(style)
+                showScriptStylePopup = false
+            },
+            onDismiss = { showScriptStylePopup = false }
+        )
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -124,15 +168,20 @@ fun VoiceHomeScreen(
                     }
                 }
 
-                // 2. Built-in Offline Test Pad with Dual Mic Buttons
+                // 2. Built-in Voice Test Pad with Auto-Detect Mic + Select Language + Script Style
                 OfflineTestPadCard(
                     text = uiState.testPadText,
                     sessionState = uiState.sessionState,
                     lastInferenceInfo = uiState.lastInferenceInfo,
+                    voiceTranslationStatus = uiState.voiceTranslationStatus,
+                    targetLanguageCode = uiState.keyboardSettings.voiceTargetLanguageCode,
+                    outputScriptStyle = uiState.keyboardSettings.voiceOutputScriptStyle,
                     onTextChange = onTestPadTextChange,
                     onClear = onClearTestPad,
                     onCopy = onCopyTestPad,
-                    onMicModePressed = onMicModePressed,
+                    onAutoMicPressed = { onMicModePressed(VoiceMode.AUTO_DETECT) },
+                    onOpenSelectLanguage = { showLanguagePickerDialog = true },
+                    onOpenScriptStylePopup = { showScriptStylePopup = true },
                     onCancelListening = onCancelListening
                 )
 
@@ -209,16 +258,23 @@ private fun OfflineTestPadCard(
     text: String,
     sessionState: VoiceSessionState,
     lastInferenceInfo: String?,
+    voiceTranslationStatus: String?,
+    targetLanguageCode: String,
+    outputScriptStyle: OutputScriptStyle,
     onTextChange: (String) -> Unit,
     onClear: () -> Unit,
     onCopy: () -> Unit,
-    onMicModePressed: (VoiceMode) -> Unit,
+    onAutoMicPressed: () -> Unit,
+    onOpenSelectLanguage: () -> Unit,
+    onOpenScriptStylePopup: () -> Unit,
     onCancelListening: () -> Unit
 ) {
     val listeningState = sessionState as? VoiceSessionState.Listening
     val isProcessing = sessionState is VoiceSessionState.Processing
-    val isBanglaListening = listeningState?.mode == VoiceMode.BANGLA_TRANSCRIBE
-    val isEnglishListening = listeningState?.mode == VoiceMode.ENGLISH_TRANSLATE
+    val isListening = listeningState != null
+    val targetLangOption = remember(targetLanguageCode) {
+        TranslationLanguageCatalog.byCode(targetLanguageCode)
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -300,25 +356,84 @@ private fun OfflineTestPadCard(
             // Live Waveform / Processing Strip
             VoiceMeterStrip(
                 sessionState = sessionState,
-                lastInferenceInfo = lastInferenceInfo
+                lastInferenceInfo = lastInferenceInfo,
+                translationStatus = voiceTranslationStatus
             )
 
-            // Dual Mic Action Buttons ("বাংলা বলুন" and "English Translate")
+            // Active Output Language & Script Style Badge (tap to switch Native vs Phonetic/English)
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (targetLangOption.code == TranslationLanguageCatalog.AUTO_CODE) {
+                            onOpenSelectLanguage()
+                        } else {
+                            onOpenScriptStylePopup()
+                        }
+                    }
+                    .testTag("voice_active_output_badge")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Translate,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    val targetSummary = if (targetLangOption.code == TranslationLanguageCatalog.AUTO_CODE) {
+                        "Output: Auto Detect (Same as spoken)"
+                    } else {
+                        val scriptLabel = TranslationLanguageCatalog.styleDisplayLabel(
+                            targetLangOption.code,
+                            outputScriptStyle
+                        )
+                        "Output: ${targetLangOption.displayName} · $scriptLabel"
+                    }
+                    Text(
+                        text = targetSummary,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = if (targetLangOption.code == TranslationLanguageCatalog.AUTO_CODE) {
+                            "Change"
+                        } else {
+                            "Switch Script"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // Two Voice Action Buttons: (a) Auto-Detect Mic Button, (b) Select Language Button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Button(
-                    onClick = { onMicModePressed(VoiceMode.BANGLA_TRANSCRIBE) },
+                    onClick = onAutoMicPressed,
                     enabled = !isProcessing,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isBanglaListening) {
+                        containerColor = if (isListening) {
                             MaterialTheme.colorScheme.tertiary
                         } else {
                             MaterialTheme.colorScheme.primary
                         },
-                        contentColor = if (isBanglaListening) {
+                        contentColor = if (isListening) {
                             MaterialTheme.colorScheme.onTertiary
                         } else {
                             MaterialTheme.colorScheme.onPrimary
@@ -327,19 +442,19 @@ private fun OfflineTestPadCard(
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
-                        .testTag("mic_bangla_button")
+                        .testTag("mic_auto_detect_button")
                 ) {
                     Icon(
-                        imageVector = if (isBanglaListening) Icons.Filled.Stop else Icons.Filled.Mic,
-                        contentDescription = stringResource(R.string.cd_mic_bangla),
+                        imageVector = if (isListening) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = stringResource(R.string.cd_mic_auto),
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isBanglaListening) {
-                            "থামুন (Stop)"
+                        text = if (isListening) {
+                            stringResource(R.string.btn_stop_auto_voice)
                         } else {
-                            stringResource(R.string.btn_bangla_speak)
+                            stringResource(R.string.btn_auto_voice)
                         },
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
@@ -348,37 +463,29 @@ private fun OfflineTestPadCard(
                 }
 
                 Button(
-                    onClick = { onMicModePressed(VoiceMode.ENGLISH_TRANSLATE) },
+                    onClick = onOpenSelectLanguage,
                     enabled = !isProcessing,
                     shape = MaterialTheme.shapes.medium,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isEnglishListening) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.secondary
-                        },
-                        contentColor = if (isEnglishListening) {
-                            MaterialTheme.colorScheme.onTertiary
-                        } else {
-                            MaterialTheme.colorScheme.onSecondary
-                        }
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
                     ),
                     modifier = Modifier
                         .weight(1f)
                         .height(54.dp)
-                        .testTag("mic_english_translate_button")
+                        .testTag("voice_select_language_button")
                 ) {
                     Icon(
-                        imageVector = if (isEnglishListening) Icons.Filled.Stop else Icons.Filled.Translate,
-                        contentDescription = stringResource(R.string.cd_mic_english),
+                        imageVector = Icons.Filled.Language,
+                        contentDescription = stringResource(R.string.cd_select_language),
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isEnglishListening) {
-                            "Stop Live EN"
+                        text = if (targetLangOption.code == TranslationLanguageCatalog.AUTO_CODE) {
+                            stringResource(R.string.btn_select_language)
                         } else {
-                            stringResource(R.string.btn_english_translate)
+                            targetLangOption.displayName
                         },
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1,
