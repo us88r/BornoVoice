@@ -32,16 +32,14 @@ class UserDictionaryStore(context: Context) {
 
     fun learnWord(rawWord: String) {
         val word = sanitizeWord(rawWord)
-        if (word.length < 2 || word.length > 48) return
-        if (word.all { it.isDigit() }) return
+        if (word.length < 2 || word.length > 64) return
 
         synchronized(this) {
             val next = LinkedHashMap(_words.value)
-            val prevCount = next[word] ?: 0
-            next[word] = prevCount + 1
+            val existingKey = next.keys.firstOrNull { sameWord(it, word) }
+            val prevCount = existingKey?.let { next.remove(it) } ?: 0
+            next[existingKey ?: word] = prevCount + 1
 
-            // If user explicitly types a previously deleted word again, keep respecting deletion
-            // only until they manually add/edit it; or if they accept/type it, allow learning:
             val nextDeleted = _deletedWords.value.toMutableSet()
             nextDeleted.removeAll { sameWord(it, word) }
 
@@ -51,7 +49,7 @@ class UserDictionaryStore(context: Context) {
 
     fun addOrUpdateWord(rawWord: String, frequency: Int = 2): Boolean {
         val word = sanitizeWord(rawWord)
-        if (word.isEmpty() || word.length > 48) return false
+        if (word.isEmpty() || word.length > 64) return false
 
         synchronized(this) {
             val next = LinkedHashMap(_words.value)
@@ -94,7 +92,7 @@ class UserDictionaryStore(context: Context) {
     fun editWord(oldWord: String, newWord: String): Boolean {
         val oldClean = oldWord.trim()
         val newClean = sanitizeWord(newWord)
-        if (oldClean.isEmpty() || newClean.isEmpty() || newClean.length > 48) return false
+        if (oldClean.isEmpty() || newClean.isEmpty() || newClean.length > 64) return false
 
         synchronized(this) {
             val next = LinkedHashMap(_words.value)
@@ -123,7 +121,7 @@ class UserDictionaryStore(context: Context) {
             val sanitized = LinkedHashMap<String, Int>()
             for ((k, v) in entries) {
                 val word = k.trim()
-                if (word.length in 1..48) {
+                if (word.length in 1..64) {
                     sanitized[word] = v.coerceAtLeast(1)
                 }
             }
@@ -141,8 +139,20 @@ class UserDictionaryStore(context: Context) {
         }
     }
 
+    /**
+     * Preserves digits, phone numbers (+880...), dates (1998-05-14), emails, and leading symbols
+     * (@, #, $) while trimming only outer quotes/sentence punctuation.
+     */
     private fun sanitizeWord(raw: String): String {
-        return raw.trim().trim { ch -> ch in ".,!?;:\"'()[]{}।-—…" }
+        val trimmed = raw.trim()
+            .trimStart { ch -> ch in "\"'([{“‘" }
+            .trimEnd { ch -> ch in ",;!?\"')]}।—…“’" }
+        // Trim a single trailing full-stop only if it isn't a numeric decimal/IP or ellipsis
+        return if (trimmed.length >= 2 && trimmed.endsWith('.') && trimmed.count { it == '.' } == 1 && !trimmed.first().isDigit()) {
+            trimmed.dropLast(1)
+        } else {
+            trimmed
+        }
     }
 
     private fun normalizeBlockKey(word: String): String {

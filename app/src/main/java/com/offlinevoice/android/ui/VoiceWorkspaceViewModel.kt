@@ -517,6 +517,48 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         container.keyboardPreferences.updateSettings { it.copy(keypressSoundVolume = volume.coerceIn(0f, 1f)) }
     }
 
+    fun selectKeypressSoundStyle(styleId: String) {
+        container.keyboardPreferences.updateSettings {
+            it.copy(
+                keypressSoundEnabled = true,
+                keypressSoundStyleId = styleId
+            )
+        }
+        previewKeypressSoundStyle(styleId)
+    }
+
+    fun previewKeypressSoundStyle(styleId: String) {
+        val kb = container.keyboardPreferences.settings.value
+        container.feedbackHelper.previewSoundStyle(
+            styleId = styleId,
+            volume = kb.keypressSoundVolume.coerceAtLeast(0.45f),
+            customSoundPath = kb.customKeypressSoundPath
+        )
+    }
+
+    fun importCustomKeypressSound(uri: Uri) {
+        viewModelScope.launch {
+            val saved = container.keyboardPreferences.saveCustomKeypressSound(uri)
+            if (saved != null) {
+                val (path, name) = saved
+                val vol = container.keyboardPreferences.settings.value.keypressSoundVolume.coerceAtLeast(0.5f)
+                container.feedbackHelper.previewSoundStyle(
+                    styleId = com.offlinevoice.core.keyboard.KeypressSoundCatalog.CUSTOM_STYLE_ID,
+                    volume = vol,
+                    customSoundPath = path
+                )
+                _uiState.update { it.copy(feedbackBanner = "Custom keypress sound applied: $name") }
+            } else {
+                _uiState.update { it.copy(feedbackBanner = "Unable to import selected audio file.") }
+            }
+        }
+    }
+
+    fun clearCustomKeypressSound() {
+        container.keyboardPreferences.clearCustomKeypressSound()
+        _uiState.update { it.copy(feedbackBanner = "Custom keypress sound removed.") }
+    }
+
     fun setHapticEnabled(enabled: Boolean) {
         container.keyboardPreferences.updateSettings { it.copy(hapticEnabled = enabled) }
     }

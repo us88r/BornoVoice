@@ -7,11 +7,12 @@ import com.offlinevoice.android.data.ClipboardHistoryStore
 import com.offlinevoice.android.data.KeyboardPreferencesRepository
 import com.offlinevoice.android.data.UserDictionaryStore
 import com.offlinevoice.android.data.VoiceSettingsRepository
+import com.offlinevoice.android.ime.KeyboardFeedbackHelper
 
 /**
  * Shared singleton container so MainActivity and VoiceKeyboardIME share keyboard preferences,
  * unlimited-pin clipboard history, custom suggestion dictionary, dedicated 5-minute JSON folder
- * auto-backup (`BornoVoice/Clipboard/` & `BornoVoice/Suggestion/`), and formatting settings.
+ * auto-backup (`BornoVoice/Clipboard/` & `BornoVoice/Suggestion/`), sound feedback engine, and formatting settings.
  */
 class VoiceAppContainer(context: Context) {
     private val appContext = context.applicationContext
@@ -20,6 +21,7 @@ class VoiceAppContainer(context: Context) {
     val keyboardPreferences: KeyboardPreferencesRepository = KeyboardPreferencesRepository(appContext)
     val clipboardHistory: ClipboardHistoryStore = ClipboardHistoryStore(appContext)
     val userDictionary: UserDictionaryStore = UserDictionaryStore(appContext)
+    val feedbackHelper: KeyboardFeedbackHelper = KeyboardFeedbackHelper(appContext)
     val dataBackupManager: BornoVoiceDataBackupManager = BornoVoiceDataBackupManager(
         context = appContext,
         clipboardHistory = clipboardHistory,

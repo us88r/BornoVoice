@@ -41,6 +41,7 @@ import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
 import kotlinx.coroutines.CoroutineScope
@@ -134,7 +135,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentSettings = container.keyboardPreferences.settings.value
         currentTheme = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
         currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
-        feedbackHelper = KeyboardFeedbackHelper(this)
+        feedbackHelper = container.feedbackHelper
         sessionController = AndroidSpeechRecognizerController(
             context = this,
             scope = serviceScope
@@ -674,6 +675,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentLayer = if (nextCaps) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
         applyThemeStyling()
         keyboardCanvasView.applyState(currentSettings, currentLayer)
+        refreshSuggestionsUI()
     }
 
     private fun applyThemeStyling() {
@@ -1001,6 +1003,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 lastShiftTapTime = now
                 applyThemeStyling()
                 keyboardCanvasView.applyState(currentSettings, currentLayer)
+                refreshSuggestionsUI()
             }
 
             KeyAction.Backspace -> {
@@ -1277,23 +1280,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 shadowPreviousWord = converted
                 shadowCurrentWord.clear()
             } else {
-                if (output.length == 1 && !isWordChar(output[0])) {
-                    learnWordBeforeCursor()
-                    if (shadowCurrentWord.isNotEmpty()) {
-                        shadowPreviousWord = shadowCurrentWord.toString()
-                        shadowCurrentWord.clear()
-                    }
-                } else {
-                    for (ch in output) {
-                        if (isWordChar(ch)) {
-                            shadowCurrentWord.append(ch)
-                        } else {
-                            if (shadowCurrentWord.isNotEmpty()) {
-                                val finished = shadowCurrentWord.toString()
-                                learnWord(finished)
-                                shadowPreviousWord = finished
-                                shadowCurrentWord.clear()
-                            }
+                for (ch in output) {
+                    if (isTokenChar(ch)) {
+                        shadowCurrentWord.append(ch)
+                    } else {
+                        learnWordBeforeCursor()
+                        if (shadowCurrentWord.isNotEmpty()) {
+                            val finished = shadowCurrentWord.toString()
+                            learnWord(finished)
+                            shadowPreviousWord = cleanTokenForBigram(finished)
+                            shadowCurrentWord.clear()
                         }
                     }
                 }
@@ -1324,8 +1320,17 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         refreshSuggestionsUI()
     }
 
-    private fun isWordChar(ch: Char): Boolean {
-        return ch.isLetter() || ch == '\'' || ch == '’' || ch in '\u0980'..'\u09FF'
+    /**
+     * Universal token membership: accepts ANY non-whitespace character (A-Z, a-z, 0-9,
+     * symbols like +, -, /, @, #, Bengali, etc.) so Trie prefix matching triggers immediately
+     * for phone numbers, dates, emails, symbols, and words in every app.
+     */
+    private fun isTokenChar(ch: Char): Boolean {
+        return !ch.isWhitespace()
+    }
+
+    private fun cleanTokenForBigram(token: String): String {
+        return token.trim().trimEnd { ch -> ch in ".,!?;:\"'()[]{}।—…" }
     }
 
     private fun isMaskedOrRestrictedText(text: String): Boolean {
@@ -1335,14 +1340,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     /**
      * Extracts (currentWord, previousWord) universally across all Android apps, password/secure
-     * fields, and custom WebViews. Falls back seamlessly to the IME's shadow word tracker whenever
+     * fields, and custom WebViews for ANY character type (letters, digits, symbols, Bengali).
+     * Falls back seamlessly to the IME's shadow word tracker whenever
      * [android.view.inputmethod.InputConnection.getTextBeforeCursor] returns empty or masked text.
      */
     private fun extractWordContextBeforeCursor(): Pair<String, String> {
         if (composingBuffer.isNotEmpty()) {
             val before = currentInputConnection?.getTextBeforeCursor(48, 0)?.toString().orEmpty()
             val prevTokens = before.trimEnd().split(Regex("\\s+")).filter { it.isNotBlank() }
-            val prevWord = if (prevTokens.size >= 2) prevTokens[prevTokens.size - 2] else shadowPreviousWord
+            val prevWord = if (prevTokens.size >= 2) cleanTokenForBigram(prevTokens[prevTokens.size - 2]) else shadowPreviousWord
             return composingBuffer.toString() to prevWord
         }
 
@@ -1351,28 +1357,61 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return shadowCurrentWord.toString() to shadowPreviousWord
         }
 
-        val endsWithWordChar = isWordChar(before.last())
-        if (endsWithWordChar) {
+        val endsWithTokenChar = isTokenChar(before.last())
+        if (endsWithTokenChar) {
             var idx = before.length - 1
-            while (idx >= 0 && isWordChar(before[idx])) idx--
-            val currentWord = before.substring(idx + 1)
+            while (idx >= 0 && isTokenChar(before[idx])) idx--
+            val currentToken = before.substring(idx + 1)
             val preceding = before.substring(0, (idx + 1).coerceAtLeast(0)).trimEnd()
-            val prevWord = preceding.split(Regex("[\\s.,!?;:\"'()\\[\\]{}।\\-]+"))
+            val prevWord = preceding.split(Regex("\\s+"))
                 .lastOrNull { it.isNotBlank() }
+                ?.let { cleanTokenForBigram(it) }
                 .orEmpty()
-            return currentWord to prevWord
+            return currentToken to prevWord
         } else {
             // In some custom WebViews, getTextBeforeCursor lags behind shadowCurrentWord
             if (shadowCurrentWord.isNotEmpty() && !before.endsWith(" ")) {
                 return shadowCurrentWord.toString() to shadowPreviousWord
             }
             val prevWord = before.trimEnd()
-                .split(Regex("[\\s.,!?;:\"'()\\[\\]{}।\\-]+"))
+                .split(Regex("\\s+"))
                 .lastOrNull { it.isNotBlank() }
+                ?.let { cleanTokenForBigram(it) }
                 .orEmpty()
                 .ifEmpty { shadowPreviousWord }
             return "" to prevWord
         }
+    }
+
+    /**
+     * Detects the active keyboard capitalization state for dynamic suggestion casing:
+     * - ALL CAPS mode (`CAPS ON`)
+     * - Title Case / Auto-capitalized first letter (Shift active, or started word with Shift/auto-cap,
+     *   or right after a full stop `.` / Bengali dari `।` / start of field)
+     * - Lowercase mode (`capsLock = false`, `shift = false`)
+     */
+    private fun resolveActiveSuggestionCaseMode(currentWord: String): SuggestionCaseMode {
+        if (currentSettings.allCapsLock || currentLayer == KeyboardLayer.CAPS_LOCK) {
+            return SuggestionCaseMode.ALL_CAPS
+        }
+        if (currentLayer == KeyboardLayer.SHIFT) {
+            return SuggestionCaseMode.TITLE_CASE
+        }
+        if (currentWord.isNotEmpty()) {
+            val letters = currentWord.filter { it.isLetter() }
+            if (letters.length >= 2 && letters.all { it.isUpperCase() }) {
+                return SuggestionCaseMode.ALL_CAPS
+            }
+            val firstLetter = letters.firstOrNull()
+            if (firstLetter != null && firstLetter.isUpperCase()) {
+                return SuggestionCaseMode.TITLE_CASE
+            }
+            return SuggestionCaseMode.LOWERCASE
+        }
+        if (currentSettings.autoCapitalization && shouldAutoCapitalize()) {
+            return SuggestionCaseMode.TITLE_CASE
+        }
+        return SuggestionCaseMode.LOWERCASE
     }
 
     private fun learnWord(word: String) {
@@ -1389,15 +1428,19 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
-    private fun applySuggestionCandidate(word: String) {
+    private fun applySuggestionCandidate(rawWord: String) {
         val ic = currentInputConnection ?: return
         feedbackHelper.triggerKeyFeedback(currentSettings)
         actionSuggestionWord = null
+
+        val (currentWord, _) = extractWordContextBeforeCursor()
+        val caseMode = resolveActiveSuggestionCaseMode(currentWord)
+        val word = TextPredictionEngine.applyDynamicCase(rawWord, caseMode)
+
         if (composingBuffer.isNotEmpty()) {
             composingBuffer.clear()
             ic.commitText("$word ", 1)
         } else {
-            val (currentWord, _) = extractWordContextBeforeCursor()
             val deleteCount = when {
                 currentWord.isNotEmpty() -> currentWord.length
                 shadowCurrentWord.isNotEmpty() -> shadowCurrentWord.length
@@ -1407,17 +1450,22 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 ic.deleteSurroundingText(deleteCount, 0)
             }
             val beforeNow = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-            val leadingSpace = if (beforeNow.isNotEmpty() && !isMaskedOrRestrictedText(beforeNow) && isWordChar(beforeNow.last())) {
+            val leadingSpace = if (beforeNow.isNotEmpty() && !isMaskedOrRestrictedText(beforeNow) && isTokenChar(beforeNow.last())) {
                 " "
             } else {
                 ""
             }
             ic.commitText("$leadingSpace$word ", 1)
         }
-        shadowPreviousWord = word
+        shadowPreviousWord = cleanTokenForBigram(word)
         shadowCurrentWord.clear()
-        learnWord(word)
+        learnWord(rawWord)
         BornoVoiceApplication.container(this).dataBackupManager.triggerSuggestionSaveAsync()
+        // Release single-shot Shift after inserting a suggestion
+        if (currentLayer == KeyboardLayer.SHIFT) {
+            currentLayer = KeyboardLayer.NORMAL
+            keyboardCanvasView.applyState(currentSettings, currentLayer)
+        }
         updateAutoShiftAfterEdit()
         refreshSuggestionsUI()
     }
@@ -1454,13 +1502,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         // Mode C: Standard Real-time Suggestion Chips (tap to insert, long-press to Edit / Delete)
         val (currentWord, previousWord) = extractWordContextBeforeCursor()
-        val dictStore = BornoVoiceApplication.container(this).userDictionary
+        val container = BornoVoiceApplication.container(this)
+        val dictStore = container.userDictionary
+        val savedSnippets = container.clipboardHistory.items.value.map { it.text }
+        val activeCaseMode = resolveActiveSuggestionCaseMode(currentWord)
         val candidates = TextPredictionEngine.predict(
             currentWord = currentWord,
             previousWord = previousWord,
             language = currentSettings.activeLanguage,
             customDictionary = dictStore.words.value,
             blockedWords = dictStore.deletedWords.value,
+            savedSnippets = savedSnippets,
+            caseMode = activeCaseMode,
             maxResults = 4
         )
 
@@ -1660,7 +1713,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val trimmed = before.trimEnd()
         if (trimmed.isEmpty()) return true
         val last = trimmed.last()
-        return (last == '.' || last == '!' || last == '?' || last == '\n') &&
+        return (last == '.' || last == '!' || last == '?' || last == '।' || last == '\n') &&
             before.last().isWhitespace()
     }
 

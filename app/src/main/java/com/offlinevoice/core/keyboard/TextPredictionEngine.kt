@@ -4,9 +4,20 @@ import kotlin.math.abs
 import kotlin.math.min
 
 /**
- * 100% offline text prediction, next-word suggestion, and spelling auto-correction engine
- * supporting English, Bengali (Probhat / Avro), and learned custom user dictionary entries.
- * Pure Kotlin (zero Android imports) for future Windows PC desktop reuse.
+ * Active keyboard capitalization state used to dynamically transform suggestion casing
+ * before displaying or inserting into any text field.
+ */
+enum class SuggestionCaseMode {
+    LOWERCASE,
+    TITLE_CASE,
+    ALL_CAPS
+}
+
+/**
+ * 100% offline text prediction, Trie-based universal prefix matching, next-word suggestion,
+ * and spelling auto-correction engine supporting English, Bengali (Probhat / Avro),
+ * numbers (phone numbers, dates), symbols, saved clipboard snippets, and learned dictionary entries.
+ * Pure Kotlin (zero Android imports) for desktop reuse.
  */
 data class PredictionCandidate(
     val text: String,
@@ -37,14 +48,14 @@ object TextPredictionEngine {
         "best", "better", "important", "ready", "busy", "free", "soon", "later", "wait", "waiting",
         "coming", "going", "doing", "working", "talking", "sending", "checking", "looking", "trying", "starting",
         "finished", "done", "send", "sent", "receive", "received", "check", "update", "updated", "share",
-        "file", "photo", "video", "link", "document", "report", "project", "plan", "schedule", "tomorrow",
+        "file", "photo", "video", "link", "document", "report", "project", "plan", "schedule",
         "keyboard", "voice", "offline", "translate", "translation", "language", "bangla", "bengali", "english", "dhaka",
         "bangladesh", "india", "water", "food", "coffee", "tea", "lunch", "dinner", "breakfast", "weather",
         "rain", "sunny", "money", "price", "market", "order", "delivery", "payment", "confirmed", "cancel",
-        "question", "answer", "problem", "solution", "help", "support", "please", "understand", "remember", "forget",
+        "question", "answer", "problem", "solution", "help", "support", "understand", "remember", "forget",
         "believe", "agree", "disagree", "different", "same", "together", "alone", "everyone", "someone", "nothing",
         "everything", "anything", "something", "before", "during", "without", "between", "through", "around", "against",
-        "should", "might", "must", "need", "needs", "needed", "trying", "started", "called", "asked",
+        "should", "might", "must", "need", "needs", "needed", "started", "called", "asked",
         "beautiful", "wonderful", "perfect", "amazing", "interesting", "exciting", "difficult", "easy", "quick", "fast",
         "slow", "early", "late", "open", "close", "closed", "start", "stop", "keep", "leave",
         "bring", "buy", "sell", "pay", "read", "write", "listen", "speak", "watch", "play"
@@ -190,7 +201,7 @@ object TextPredictionEngine {
         "ফোন", "কল", "মেসেজ", "ইমেইল", "ছবি", "ভিডিও", "ফাইল", "লিংক", "ঠিকানা", "নম্বর",
         "বন্ধু", "পরিবার", "মা", "বাবা", "ভাই", "বোন", "ছেলে", "মেয়ে", "মানুষ", "লোক",
         "কথা", "বলো", "বলুন", "বলেছি", "বলি", "শুনুন", "দেখুন", "দেখা", "পাঠিয়ে", "পাঠান",
-        "দিন", "নিন", "আসুন", "যান", "যাচ্ছি", "আসছি", "করছি", "করব", "যাব", "আসব",
+        "নিন", "আসুন", "যান", "যাচ্ছি", "আসছি", "করছি", "করব", "যাব", "আসব",
         "হবে", "হয়েছে", "হয়", "হয়নি", "ছিল", "থাকবে", "থাকবেন", "পারি", "পারব", "পারেন",
         "চাই", "দরকার", "প্রয়োজন", "সমস্যা", "সমাধান", "সাহায্য", "খবর", "তথ্য", "প্রশ্ন", "উত্তর",
         "সুন্দর", "চমৎকার", "দারুণ", "অসাধারণ", "সহজ", "কঠিন", "নতুন", "পুরাতন", "বড়", "ছোট",
@@ -238,13 +249,91 @@ object TextPredictionEngine {
         "আমার" to listOf("বাসায়", "অফিসে", "ফোন", "নাম")
     )
 
-    private val defaultEnglishStarters = listOf("I", "The", "Hello", "Thanks")
+    private val defaultEnglishStarters = listOf("I", "the", "hello", "thanks")
     private val defaultBanglaStarters = listOf("আমি", "আপনি", "কেমন", "ধন্যবাদ")
 
+    // Pre-built static Tries for built-in English & Bengali lexicons (fast O(prefix) lookup)
+    private val englishLexiconTrie: PrefixTrie = PrefixTrie().apply {
+        val total = englishCommonWords.size
+        englishCommonWords.forEachIndexed { index, word ->
+            insert(word = word, weight = (total - index).coerceAtLeast(1), isUserSaved = false)
+        }
+    }
+
+    private val banglaLexiconTrie: PrefixTrie = PrefixTrie().apply {
+        val total = banglaCommonWords.size
+        banglaCommonWords.forEachIndexed { index, word ->
+            insert(word = word, weight = (total - index).coerceAtLeast(1), isUserSaved = false)
+        }
+    }
+
+    // Cached universal user Trie (rebuilt automatically whenever customDictionary or savedSnippets change)
+    @Volatile
+    private var cachedDictRef: Map<String, Int>? = null
+    @Volatile
+    private var cachedSnippetsRef: List<String>? = null
+    @Volatile
+    private var cachedUserTrie: PrefixTrie = PrefixTrie()
+
+    private fun getOrBuildUserTrie(
+        customDictionary: Map<String, Int>,
+        savedSnippets: List<String>
+    ): PrefixTrie {
+        if (customDictionary === cachedDictRef && savedSnippets === cachedSnippetsRef) {
+            return cachedUserTrie
+        }
+        val trie = PrefixTrie()
+        for ((word, freq) in customDictionary) {
+            trie.insert(word = word, weight = freq.coerceAtLeast(1) + 1000, isUserSaved = true)
+        }
+        savedSnippets.forEachIndexed { idx, snippet ->
+            val clean = snippet.trim()
+            if (clean.length in 2..64 && !clean.contains('\n')) {
+                trie.insert(word = clean, weight = (500 - idx).coerceAtLeast(10), isUserSaved = true)
+            }
+        }
+        cachedDictRef = customDictionary
+        cachedSnippetsRef = savedSnippets
+        cachedUserTrie = trie
+        return trie
+    }
+
     /**
-     * Generates up to [maxResults] real-time candidates:
-     * - When [currentWord] is non-empty: prefix matches, custom dictionary matches, and spelling corrections.
-     * - When [currentWord] is empty: next-word predictions based on [previousWord] (or language starters).
+     * Dynamically transforms [word] to match the active keyboard [caseMode] while leaving
+     * numbers, symbols, and non-cased scripts (Bengali, Arabic, Hindi, Japanese) untouched.
+     */
+    fun applyDynamicCase(word: String, caseMode: SuggestionCaseMode): String {
+        if (word.isEmpty()) return word
+        val hasCasedLetter = word.any { ch ->
+            ch.isLetter() && (ch.isLowerCase() || ch.isUpperCase())
+        }
+        if (!hasCasedLetter) return word
+
+        return when (caseMode) {
+            SuggestionCaseMode.ALL_CAPS -> word.uppercase()
+            SuggestionCaseMode.LOWERCASE -> word.lowercase()
+            SuggestionCaseMode.TITLE_CASE -> {
+                val lower = word.lowercase()
+                val firstLetterIdx = lower.indexOfFirst { it.isLetter() }
+                if (firstLetterIdx < 0) {
+                    lower
+                } else {
+                    val sb = StringBuilder(lower)
+                    val ch = sb[firstLetterIdx]
+                    sb.replace(firstLetterIdx, firstLetterIdx + 1, ch.titlecase())
+                    sb.toString()
+                }
+            }
+        }
+    }
+
+    /**
+     * Generates up to [maxResults] real-time candidates using Universal Prefix Trie matching:
+     * - Triggers for ANY character typed: letters A-Z, digits 0-9 (phone numbers, dates),
+     *   symbols (+, @, #, /, -), and Bengali characters.
+     * - Searches learned user dictionary + saved clipboard items + built-in lexicons.
+     * - Dynamically applies [caseMode] when provided so suggestions match Lowercase, Title Case,
+     *   or ALL CAPS keyboard states seamlessly.
      */
     fun predict(
         currentWord: String,
@@ -252,6 +341,8 @@ object TextPredictionEngine {
         language: KeyboardLanguageId,
         customDictionary: Map<String, Int> = emptyMap(),
         blockedWords: Set<String> = emptySet(),
+        savedSnippets: List<String> = emptyList(),
+        caseMode: SuggestionCaseMode? = null,
         maxResults: Int = 4
     ): List<PredictionCandidate> {
         val isBangla = language == KeyboardLanguageId.BN_PROBHAT || language == KeyboardLanguageId.BN_AVRO
@@ -259,14 +350,28 @@ object TextPredictionEngine {
         val cleanPrev = previousWord.trim()
 
         if (cleanCurrent.isEmpty()) {
-            return predictNextWords(cleanPrev, isBangla, customDictionary, blockedWords, maxResults)
+            return predictNextWords(
+                previousWord = cleanPrev,
+                isBangla = isBangla,
+                customDictionary = customDictionary,
+                blockedWords = blockedWords,
+                caseMode = caseMode,
+                maxResults = maxResults
+            )
         }
 
-        // Phonetic Bangla (Avro) uses PhoneticEngine first, enriched with Bangla lexicon + custom dictionary
+        val userTrie = getOrBuildUserTrie(customDictionary, savedSnippets)
+
+        // Phonetic Bangla (Avro) uses PhoneticEngine first, enriched with Universal User Trie + Bangla Trie
         if (language == KeyboardLanguageId.BN_AVRO && cleanCurrent.all { it in 'A'..'Z' || it in 'a'..'z' || it == '^' }) {
             val phonetic = PhoneticEngine.suggest(cleanCurrent, KeyboardLanguageId.BN_AVRO)
             val primaryBangla = phonetic.firstOrNull().orEmpty()
             val results = LinkedHashMap<String, PredictionCandidate>()
+            // Also include any user-saved Latin/code entries matching the exact typed prefix
+            for (entry in userTrie.searchPrefix(cleanCurrent, limit = maxResults) { isBlocked(it, blockedWords) }) {
+                val styled = styleForMode(entry.word, caseMode, fallbackCase = false, query = cleanCurrent)
+                results.putIfAbsent(styled, PredictionCandidate(text = styled))
+            }
             for (word in phonetic) {
                 if (!isBlocked(word, blockedWords)) {
                     results.putIfAbsent(word, PredictionCandidate(text = word))
@@ -275,11 +380,14 @@ object TextPredictionEngine {
             if (primaryBangla.isNotEmpty()) {
                 val banglaCompletions = findPrefixAndFuzzy(
                     query = primaryBangla,
+                    previousWord = cleanPrev,
                     lexicon = banglaCommonWords,
+                    lexiconTrie = banglaLexiconTrie,
+                    userTrie = userTrie,
                     typos = banglaTypos,
-                    customDictionary = customDictionary,
                     blockedWords = blockedWords,
-                    caseSensitive = true,
+                    isBangla = true,
+                    caseMode = caseMode,
                     limit = maxResults
                 )
                 for (cand in banglaCompletions) {
@@ -289,26 +397,35 @@ object TextPredictionEngine {
             return results.values.take(maxResults)
         }
 
-        // Other phonetic modes (Hindi / Japanese)
+        // Other phonetic modes (Hindi / Japanese) when typing pure ASCII letters
         if (language.isPhonetic && cleanCurrent.all { it.isLetter() && it.code < 128 }) {
-            return PhoneticEngine.suggest(cleanCurrent, language)
+            val results = LinkedHashMap<String, PredictionCandidate>()
+            for (entry in userTrie.searchPrefix(cleanCurrent, limit = maxResults) { isBlocked(it, blockedWords) }) {
+                val styled = styleForMode(entry.word, caseMode, fallbackCase = false, query = cleanCurrent)
+                results.putIfAbsent(styled, PredictionCandidate(text = styled))
+            }
+            PhoneticEngine.suggest(cleanCurrent, language)
                 .filterNot { isBlocked(it, blockedWords) }
-                .take(maxResults)
-                .map { PredictionCandidate(text = it) }
+                .forEach { results.putIfAbsent(it, PredictionCandidate(text = it)) }
+            return results.values.take(maxResults)
         }
 
         val containsBengali = cleanCurrent.any { it in '\u0980'..'\u09FF' }
         val useBangla = isBangla || containsBengali
         val lexicon = if (useBangla) banglaCommonWords else englishCommonWords
+        val lexiconTrie = if (useBangla) banglaLexiconTrie else englishLexiconTrie
         val typos = if (useBangla) banglaTypos else englishTypos
 
         return findPrefixAndFuzzy(
             query = cleanCurrent,
+            previousWord = cleanPrev,
             lexicon = lexicon,
+            lexiconTrie = lexiconTrie,
+            userTrie = userTrie,
             typos = typos,
-            customDictionary = customDictionary,
             blockedWords = blockedWords,
-            caseSensitive = useBangla,
+            isBangla = useBangla,
+            caseMode = caseMode,
             limit = maxResults
         )
     }
@@ -319,11 +436,31 @@ object TextPredictionEngine {
         return key in blockedWords || word in blockedWords
     }
 
+    private fun styleForMode(
+        word: String,
+        caseMode: SuggestionCaseMode?,
+        fallbackCase: Boolean,
+        query: String
+    ): String {
+        if (caseMode != null) {
+            return applyDynamicCase(word, caseMode)
+        }
+        if (!fallbackCase) return word
+        val preserveCapital = query.isNotEmpty() && query[0].isUpperCase()
+        val preserveAllCaps = query.length >= 2 && query.any { it.isLetter() } && query.all { !it.isLetter() || it.isUpperCase() }
+        return when {
+            preserveAllCaps -> word.uppercase()
+            preserveCapital -> applyDynamicCase(word, SuggestionCaseMode.TITLE_CASE)
+            else -> word
+        }
+    }
+
     private fun predictNextWords(
         previousWord: String,
         isBangla: Boolean,
         customDictionary: Map<String, Int>,
         blockedWords: Set<String>,
+        caseMode: SuggestionCaseMode?,
         maxResults: Int
     ): List<PredictionCandidate> {
         val results = LinkedHashMap<String, PredictionCandidate>()
@@ -335,7 +472,8 @@ object TextPredictionEngine {
             val bigramMap = if (useBangla) banglaBigrams else englishBigrams
             bigramMap[key]?.forEach { next ->
                 if (!isBlocked(next, blockedWords)) {
-                    results.putIfAbsent(next, PredictionCandidate(text = next, isNextWord = true))
+                    val styled = if (caseMode != null) applyDynamicCase(next, caseMode) else next
+                    results.putIfAbsent(styled, PredictionCandidate(text = styled, isNextWord = true))
                 }
             }
         }
@@ -354,7 +492,8 @@ object TextPredictionEngine {
 
         for (word in learnedMatches) {
             if (results.size >= maxResults) break
-            results.putIfAbsent(word, PredictionCandidate(text = word, isNextWord = true))
+            val styled = if (caseMode != null) applyDynamicCase(word, caseMode) else word
+            results.putIfAbsent(styled, PredictionCandidate(text = styled, isNextWord = true))
         }
 
         // Fallback to high-frequency language starters
@@ -362,7 +501,8 @@ object TextPredictionEngine {
         for (starter in starters) {
             if (results.size >= maxResults) break
             if (!isBlocked(starter, blockedWords)) {
-                results.putIfAbsent(starter, PredictionCandidate(text = starter, isNextWord = true))
+                val styled = if (caseMode != null) applyDynamicCase(starter, caseMode) else starter
+                results.putIfAbsent(styled, PredictionCandidate(text = styled, isNextWord = true))
             }
         }
 
@@ -371,71 +511,69 @@ object TextPredictionEngine {
 
     private fun findPrefixAndFuzzy(
         query: String,
+        previousWord: String,
         lexicon: List<String>,
+        lexiconTrie: PrefixTrie,
+        userTrie: PrefixTrie,
         typos: Map<String, String>,
-        customDictionary: Map<String, Int>,
         blockedWords: Set<String>,
-        caseSensitive: Boolean,
+        isBangla: Boolean,
+        caseMode: SuggestionCaseMode?,
         limit: Int
     ): List<PredictionCandidate> {
-        val qNorm = if (caseSensitive) query else query.lowercase()
-        val preserveCapital = !caseSensitive && query.length >= 1 && query[0].isUpperCase()
-        val preserveAllCaps = !caseSensitive && query.length >= 2 && query.all { !it.isLetter() || it.isUpperCase() }
-
-        fun applyCase(word: String): String {
-            if (caseSensitive) return word
-            return when {
-                preserveAllCaps -> word.uppercase()
-                preserveCapital -> word.replaceFirstChar { it.uppercase() }
-                else -> word
-            }
-        }
-
+        val qNorm = if (isBangla) query else query.lowercase()
         val ordered = LinkedHashMap<String, PredictionCandidate>()
+
+        fun putCandidate(word: String, isAutoCorrection: Boolean = false, isNextWord: Boolean = false) {
+            if (isBlocked(word, blockedWords)) return
+            val styled = styleForMode(word, caseMode, fallbackCase = !isBangla, query = query)
+            ordered.putIfAbsent(
+                styled,
+                PredictionCandidate(
+                    text = styled,
+                    isAutoCorrection = isAutoCorrection,
+                    isNextWord = isNextWord
+                )
+            )
+        }
 
         // 1. Direct typo auto-correction (highest priority)
         typos[qNorm]?.let { fixed ->
-            if (!isBlocked(fixed, blockedWords)) {
-                val styled = applyCase(fixed)
-                ordered.putIfAbsent(styled, PredictionCandidate(text = styled, isAutoCorrection = true))
+            putCandidate(fixed, isAutoCorrection = true)
+        }
+
+        // 2. Universal User Trie prefix matches (phone numbers, dates, symbols, learned words, saved snippets)
+        val userMatches = userTrie.searchPrefix(query, limit = limit + 2) { isBlocked(it, blockedWords) }
+        for (entry in userMatches) {
+            putCandidate(entry.word)
+        }
+
+        // 3. Built-in Lexicon Trie prefix matches (fast O(prefix) lookup)
+        if (ordered.size < limit) {
+            val lexMatches = lexiconTrie.searchPrefix(query, limit = limit + 2) { isBlocked(it, blockedWords) }
+            for (entry in lexMatches) {
+                putCandidate(entry.word)
             }
         }
 
-        // 2. Custom user dictionary prefix matches (sorted by frequency)
-        customDictionary.entries
-            .asSequence()
-            .filter { (word, _) ->
-                !isBlocked(word, blockedWords) &&
-                    if (caseSensitive) word.startsWith(qNorm)
-                    else word.lowercase().startsWith(qNorm)
-            }
-            .sortedByDescending { it.value }
-            .take(limit)
-            .forEach { (word, _) ->
-                val styled = applyCase(word)
-                ordered.putIfAbsent(styled, PredictionCandidate(text = styled))
-            }
-
-        // 3. Built-in lexicon exact & prefix matches
-        for (word in lexicon) {
-            if (ordered.size >= limit + 2) break
-            if (isBlocked(word, blockedWords)) continue
-            val wNorm = if (caseSensitive) word else word.lowercase()
-            if (wNorm.startsWith(qNorm)) {
-                val styled = applyCase(word)
-                ordered.putIfAbsent(styled, PredictionCandidate(text = styled))
+        // Also search the opposite built-in Trie if query is pure Latin while in Bangla mode (or vice-versa)
+        if (ordered.size < limit) {
+            val secondaryTrie = if (isBangla) englishLexiconTrie else banglaLexiconTrie
+            val secondaryMatches = secondaryTrie.searchPrefix(query, limit = limit) { isBlocked(it, blockedWords) }
+            for (entry in secondaryMatches) {
+                putCandidate(entry.word)
             }
         }
 
-        // 4. Fuzzy spelling auto-correction (Levenshtein distance <= 2) when query has >= 3 chars
-        if (ordered.size < limit && qNorm.length >= 3) {
+        // 4. Fuzzy spelling auto-correction (Levenshtein distance <= 2) when query has >= 3 letters
+        if (ordered.size < limit && qNorm.length >= 3 && qNorm.any { it.isLetter() }) {
             val maxDist = if (qNorm.length <= 4) 1 else 2
             val fuzzy = lexicon
                 .asSequence()
                 .filterNot { isBlocked(it, blockedWords) }
                 .filter { abs(it.length - qNorm.length) <= maxDist }
                 .map { word ->
-                    val wNorm = if (caseSensitive) word else word.lowercase()
+                    val wNorm = if (isBangla) word else word.lowercase()
                     word to editDistance(qNorm, wNorm)
                 }
                 .filter { (_, dist) -> dist in 1..maxDist }
@@ -444,8 +582,18 @@ object TextPredictionEngine {
 
             for ((word, _) in fuzzy) {
                 if (ordered.size >= limit) break
-                val styled = applyCase(word)
-                ordered.putIfAbsent(styled, PredictionCandidate(text = styled, isAutoCorrection = true))
+                putCandidate(word, isAutoCorrection = true)
+            }
+        }
+
+        // 5. Fill any remaining open slots with relevant next-word predictions so the bar stays helpful
+        if (ordered.size < limit && previousWord.isNotEmpty()) {
+            val prevKey = if (isBangla) previousWord else previousWord.lowercase()
+            val bigramMap = if (isBangla) banglaBigrams else englishBigrams
+            bigramMap[prevKey]?.forEach { next ->
+                if (ordered.size < limit) {
+                    putCandidate(next, isNextWord = true)
+                }
             }
         }
 

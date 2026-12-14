@@ -151,6 +151,15 @@ private fun BornoVoiceRoot(
         }
     }
 
+    // Zero-permission Storage Access Framework launcher for custom keypress audio file (.mp3 / .wav / .ogg)
+    val importCustomSoundLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomKeypressSound(uri)
+        }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -270,6 +279,12 @@ private fun BornoVoiceRoot(
                                 onLongPressDelayChange = viewModel::setLongPressDelayMs,
                                 onSoundEnabledChange = viewModel::setKeypressSoundEnabled,
                                 onSoundVolumeChange = viewModel::setKeypressSoundVolume,
+                                onSelectSoundStyle = viewModel::selectKeypressSoundStyle,
+                                onPreviewSoundStyle = viewModel::previewKeypressSoundStyle,
+                                onImportCustomSound = {
+                                    importCustomSoundLauncher.launch(arrayOf("audio/*"))
+                                },
+                                onClearCustomSound = viewModel::clearCustomKeypressSound,
                                 onHapticEnabledChange = viewModel::setHapticEnabled,
                                 onHapticIntensityChange = viewModel::setHapticIntensity,
                                 onKeyPopupChange = viewModel::setKeyPopupEnabled,

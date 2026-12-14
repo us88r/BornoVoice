@@ -24,8 +24,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Spellcheck
@@ -43,6 +45,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,10 +56,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.offlinevoice.android.ui.SettingsSection
+import com.offlinevoice.android.ui.components.KeypressSoundPickerDialog
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
+import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
 
 /**
@@ -331,6 +339,10 @@ fun KeyboardPreferencesScreen(
     onLongPressDelayChange: (Int) -> Unit,
     onSoundEnabledChange: (Boolean) -> Unit,
     onSoundVolumeChange: (Float) -> Unit,
+    onSelectSoundStyle: (String) -> Unit,
+    onPreviewSoundStyle: (String) -> Unit,
+    onImportCustomSound: () -> Unit,
+    onClearCustomSound: () -> Unit,
     onHapticEnabledChange: (Boolean) -> Unit,
     onHapticIntensityChange: (Float) -> Unit,
     onKeyPopupChange: (Boolean) -> Unit,
@@ -345,6 +357,36 @@ fun KeyboardPreferencesScreen(
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
+
+    var showSoundPickerDialog by remember { mutableStateOf(false) }
+
+    if (showSoundPickerDialog) {
+        KeypressSoundPickerDialog(
+            selectedStyleId = keyboardSettings.keypressSoundStyleId,
+            customSoundPath = keyboardSettings.customKeypressSoundPath,
+            customSoundName = keyboardSettings.customKeypressSoundName,
+            onSelectStyle = onSelectSoundStyle,
+            onPreviewStyle = onPreviewSoundStyle,
+            onImportCustomSound = onImportCustomSound,
+            onClearCustomSound = onClearCustomSound,
+            onDismiss = { showSoundPickerDialog = false }
+        )
+    }
+
+    val activeSoundDisplay = remember(
+        keyboardSettings.keypressSoundStyleId,
+        keyboardSettings.customKeypressSoundPath,
+        keyboardSettings.customKeypressSoundName
+    ) {
+        if (keyboardSettings.keypressSoundStyleId == KeypressSoundCatalog.CUSTOM_STYLE_ID &&
+            !keyboardSettings.customKeypressSoundPath.isNullOrBlank()
+        ) {
+            "Custom: ${keyboardSettings.customKeypressSoundName ?: "Imported Audio"}"
+        } else {
+            val profile = KeypressSoundCatalog.findById(keyboardSettings.keypressSoundStyleId)
+            "#${profile.index} ${profile.name} · ${profile.category.label}"
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -450,7 +492,7 @@ fun KeyboardPreferencesScreen(
             SettingsSectionCard(title = "Key Feedback & Sound") {
                 ToggleRow(
                     title = "Keypress Sound",
-                    subtitle = "Play subtle audio click on keypress",
+                    subtitle = "Play crisp audio click on keypress",
                     checked = keyboardSettings.keypressSoundEnabled,
                     onCheckedChange = onSoundEnabledChange,
                     tag = "setting_sound_enabled"
@@ -461,6 +503,63 @@ fun KeyboardPreferencesScreen(
                         value = keyboardSettings.keypressSoundVolume,
                         range = 0.05f..1f,
                         onValueChange = onSoundVolumeChange
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Keypress Sound Style Selector (100 built-in styles + Custom audio + Instant Preview)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { showSoundPickerDialog = true }
+                        .padding(vertical = 6.dp)
+                        .testTag("setting_sound_style_selector"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MusicNote,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Keypress Sound Style",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = activeSoundDisplay,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = { onPreviewSoundStyle(keyboardSettings.keypressSoundStyleId) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("btn_preview_active_sound")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Preview active keypress sound",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "Browse 100 keypress sound styles",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

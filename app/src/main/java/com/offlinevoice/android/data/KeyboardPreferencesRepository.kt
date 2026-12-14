@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import com.offlinevoice.core.keyboard.EmojiSkinTone
 import com.offlinevoice.core.keyboard.KeyCornerStyle
@@ -11,6 +12,7 @@ import com.offlinevoice.core.keyboard.KeyDesignConfig
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
+import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.OneHandedMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,9 @@ class KeyboardPreferencesRepository(context: Context) {
         private const val K_SHOW_SUGGESTION_STRIP = "show_suggestion_strip"
         private const val K_SOUND_ENABLED = "keypress_sound_enabled"
         private const val K_SOUND_VOLUME = "keypress_sound_volume"
+        private const val K_SOUND_STYLE_ID = "keypress_sound_style_id"
+        private const val K_CUSTOM_SOUND_PATH = "custom_keypress_sound_path"
+        private const val K_CUSTOM_SOUND_NAME = "custom_keypress_sound_name"
         private const val K_HAPTIC_ENABLED = "haptic_enabled"
         private const val K_HAPTIC_INTENSITY = "haptic_intensity"
         private const val K_KEY_POPUP = "key_popup_enabled"
@@ -260,6 +265,88 @@ class KeyboardPreferencesRepository(context: Context) {
         updateKeyDesign { it.copy(customBackgroundPath = null) }
     }
 
+    /**
+     * Copies a user-selected audio file (from zero-permission SAF picker) into internal storage
+     * for low-latency SoundPool playback and activates the custom sound style.
+     */
+    suspend fun saveCustomKeypressSound(uri: Uri): Pair<String, String>? = withContext(Dispatchers.IO) {
+        try {
+            val displayName = resolveDisplayName(uri) ?: "Custom Sound"
+            val ext = displayName.substringAfterLast('.', "").lowercase()
+                .takeIf { it in setOf("wav", "mp3", "ogg", "m4a", "aac", "flac") }
+                ?: "audio"
+
+            // Remove any previous custom keypress sound file
+            _settings.value.customKeypressSoundPath?.let { old ->
+                try {
+                    File(old).delete()
+                } catch (_: Exception) {
+                }
+            }
+
+            val dest = File(appContext.filesDir, "custom_keypress_sound_${System.currentTimeMillis()}.$ext")
+            val copiedBytes = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return@withContext null
+
+            if (copiedBytes <= 0L) {
+                dest.delete()
+                return@withContext null
+            }
+
+            val path = dest.absolutePath
+            updateSettings {
+                it.copy(
+                    keypressSoundEnabled = true,
+                    keypressSoundStyleId = KeypressSoundCatalog.CUSTOM_STYLE_ID,
+                    customKeypressSoundPath = path,
+                    customKeypressSoundName = displayName
+                )
+            }
+            path to displayName
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed saving custom keypress sound: ${e.message}")
+            null
+        }
+    }
+
+    fun clearCustomKeypressSound() {
+        val currentPath = _settings.value.customKeypressSoundPath
+        if (!currentPath.isNullOrEmpty()) {
+            try {
+                File(currentPath).delete()
+            } catch (_: Exception) {
+            }
+        }
+        updateSettings {
+            val nextStyle = if (it.keypressSoundStyleId == KeypressSoundCatalog.CUSTOM_STYLE_ID) {
+                KeypressSoundCatalog.DEFAULT_STYLE_ID
+            } else {
+                it.keypressSoundStyleId
+            }
+            it.copy(
+                keypressSoundStyleId = nextStyle,
+                customKeypressSoundPath = null,
+                customKeypressSoundName = null
+            )
+        }
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        return try {
+            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+                } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun readRecentEmojis(): List<String> {
         val raw = prefs.getString(K_RECENT_EMOJIS, null).orEmpty()
         if (raw.isBlank()) return emptyList()
@@ -313,6 +400,16 @@ class KeyboardPreferencesRepository(context: Context) {
         val bottomLiftDp = prefs.getInt(K_FLOATING_BOTTOM_LIFT, KeyboardSettings.DEFAULT_BOTTOM_LIFT_DP)
             .coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
 
+        val savedCustomSoundPath = prefs.getString(K_CUSTOM_SOUND_PATH, null)?.takeIf { File(it).exists() }
+        val savedCustomSoundName = if (savedCustomSoundPath != null) prefs.getString(K_CUSTOM_SOUND_NAME, null) else null
+        val rawStyleId = prefs.getString(K_SOUND_STYLE_ID, KeypressSoundCatalog.DEFAULT_STYLE_ID)
+            ?: KeypressSoundCatalog.DEFAULT_STYLE_ID
+        val resolvedStyleId = if (rawStyleId == KeypressSoundCatalog.CUSTOM_STYLE_ID && savedCustomSoundPath != null) {
+            KeypressSoundCatalog.CUSTOM_STYLE_ID
+        } else {
+            KeypressSoundCatalog.findById(rawStyleId).id
+        }
+
         return KeyboardSettings(
             showNumberRow = prefs.getBoolean(K_SHOW_NUMBER_ROW, true),
             showCommaKey = prefs.getBoolean(K_SHOW_COMMA_KEY, true),
@@ -321,6 +418,9 @@ class KeyboardPreferencesRepository(context: Context) {
             showSuggestionStrip = prefs.getBoolean(K_SHOW_SUGGESTION_STRIP, true),
             keypressSoundEnabled = prefs.getBoolean(K_SOUND_ENABLED, false),
             keypressSoundVolume = prefs.getFloat(K_SOUND_VOLUME, 0.5f).coerceIn(0f, 1f),
+            keypressSoundStyleId = resolvedStyleId,
+            customKeypressSoundPath = savedCustomSoundPath,
+            customKeypressSoundName = savedCustomSoundName,
             hapticEnabled = prefs.getBoolean(K_HAPTIC_ENABLED, true),
             hapticIntensity = prefs.getFloat(K_HAPTIC_INTENSITY, 0.6f).coerceIn(0f, 1f),
             keyPopupEnabled = prefs.getBoolean(K_KEY_POPUP, true),
@@ -366,6 +466,9 @@ class KeyboardPreferencesRepository(context: Context) {
             .putBoolean(K_SHOW_SUGGESTION_STRIP, s.showSuggestionStrip)
             .putBoolean(K_SOUND_ENABLED, s.keypressSoundEnabled)
             .putFloat(K_SOUND_VOLUME, s.keypressSoundVolume)
+            .putString(K_SOUND_STYLE_ID, s.keypressSoundStyleId)
+            .putString(K_CUSTOM_SOUND_PATH, s.customKeypressSoundPath)
+            .putString(K_CUSTOM_SOUND_NAME, s.customKeypressSoundName)
             .putBoolean(K_HAPTIC_ENABLED, s.hapticEnabled)
             .putFloat(K_HAPTIC_INTENSITY, s.hapticIntensity)
             .putBoolean(K_KEY_POPUP, s.keyPopupEnabled)

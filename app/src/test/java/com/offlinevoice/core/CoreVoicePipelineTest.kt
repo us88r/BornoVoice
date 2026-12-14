@@ -13,8 +13,11 @@ import com.offlinevoice.core.keyboard.KeyboardLayer
 import com.offlinevoice.core.keyboard.KeyboardLayoutProvider
 import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
+import com.offlinevoice.core.keyboard.KeypressSoundCatalog
+import com.offlinevoice.core.keyboard.KeypressSoundCategory
 import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.SuggestionsBackupData
 import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
@@ -380,5 +383,118 @@ class CoreVoicePipelineTest {
             blockedWords = restored.deletedWords
         )
         assertFalse(bnNext.any { it.text == "আছেন" })
+    }
+
+    @Test
+    fun universalPrefixTrieMatchesNumbersDatesSymbolsAndBengali() {
+        val customDict = mapOf(
+            "7712345678" to 6,
+            "1998-05-14" to 4,
+            "@gmail.com" to 8,
+            "#urgent" to 5,
+            "বাংলাদেশ" to 10
+        )
+        val savedClips = listOf("7799887766", "+8801712345678")
+
+        // Typing "77" matches saved phone numbers from both dictionary and clipboard snippets
+        val phoneMatches = TextPredictionEngine.predict(
+            currentWord = "77",
+            previousWord = "call",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = customDict,
+            savedSnippets = savedClips
+        )
+        assertTrue(phoneMatches.any { it.text == "7712345678" })
+        assertTrue(phoneMatches.any { it.text == "7799887766" })
+
+        // Typing "1998" matches saved date of birth
+        val dateMatches = TextPredictionEngine.predict(
+            currentWord = "1998",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = customDict
+        )
+        assertEquals("1998-05-14", dateMatches.first().text)
+
+        // Typing "@" or "#" matches saved symbol tokens
+        val emailMatches = TextPredictionEngine.predict(
+            currentWord = "@g",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = customDict
+        )
+        assertEquals("@gmail.com", emailMatches.first().text)
+
+        val tagMatches = TextPredictionEngine.predict(
+            currentWord = "#u",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = customDict
+        )
+        assertEquals("#urgent", tagMatches.first().text)
+
+        // Typing Bengali prefix matches Bengali dictionary & lexicon
+        val bnMatches = TextPredictionEngine.predict(
+            currentWord = "বাং",
+            previousWord = "",
+            language = KeyboardLanguageId.BN_PROBHAT,
+            customDictionary = customDict
+        )
+        assertTrue(bnMatches.any { it.text == "বাংলাদেশ" })
+    }
+
+    @Test
+    fun dynamicCaseMatchingTransformsSuggestionsToActiveKeyboardState() {
+        val dict = mapOf("BornoVoice" to 12, "DHAKA" to 9, "7712345678" to 7, "বাংলাদেশ" to 15)
+
+        val lower = TextPredictionEngine.predict(
+            currentWord = "bo",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = dict,
+            caseMode = SuggestionCaseMode.LOWERCASE
+        )
+        assertEquals("bornovoice", lower.first().text)
+
+        val title = TextPredictionEngine.predict(
+            currentWord = "dh",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = dict,
+            caseMode = SuggestionCaseMode.TITLE_CASE
+        )
+        assertEquals("Dhaka", title.first().text)
+
+        val allCaps = TextPredictionEngine.predict(
+            currentWord = "bo",
+            previousWord = "",
+            language = KeyboardLanguageId.EN_QWERTY,
+            customDictionary = dict,
+            caseMode = SuggestionCaseMode.ALL_CAPS
+        )
+        assertEquals("BORNOVOICE", allCaps.first().text)
+
+        // Numbers and Bengali remain intact across all case modes
+        assertEquals("7712345678", TextPredictionEngine.applyDynamicCase("7712345678", SuggestionCaseMode.ALL_CAPS))
+        assertEquals("বাংলাদেশ", TextPredictionEngine.applyDynamicCase("বাংলাদেশ", SuggestionCaseMode.TITLE_CASE))
+    }
+
+    @Test
+    fun keypressSoundCatalogHas100DistinctSynthesizableStyles() {
+        val styles = KeypressSoundCatalog.allStyles
+        assertEquals(100, styles.size)
+        assertEquals(100, styles.map { it.id }.distinct().size)
+        assertEquals((1..100).toList(), styles.map { it.index })
+
+        KeypressSoundCategory.entries.forEach { category ->
+            assertEquals("Category $category should have 10 styles", 10, KeypressSoundCatalog.byCategory(category).size)
+        }
+
+        // Verify every single one of the 100 profiles synthesizes a valid, audible PCM waveform
+        styles.forEach { profile ->
+            val pcm = KeypressSoundCatalog.synthesizePcm16(profile)
+            assertTrue("Empty PCM for ${profile.id}", pcm.size >= 220)
+            assertTrue("Silent PCM for ${profile.id}", pcm.any { kotlin.math.abs(it.toInt()) > 500 })
+        }
     }
 }
