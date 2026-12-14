@@ -140,7 +140,7 @@ object KeyboardBackupCodec {
             swipeDeleteEnabled = settingsMap.boolOr("swipeDeleteEnabled", true),
             spacebarCursorControl = settingsMap.boolOr("spacebarCursorControl", true),
             heightPreset = KeyboardHeightPreset.fromNameOrDefault(settingsMap["heightPreset"] as? String),
-            keyboardHeightDp = settingsMap.intOr("keyboardHeightDp", 0).let {
+            keyboardHeightDp = settingsMap.intOr("keyboardHeightDp", KeyboardSettings.DEFAULT_KEYBOARD_HEIGHT_DP).let {
                 if (it >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP) it.coerceAtMost(900) else 0
             },
             customRowHeightDp = settingsMap.intOr("customRowHeightDp", KeyboardSettings.DEFAULT_ROW_HEIGHT_DP).let {

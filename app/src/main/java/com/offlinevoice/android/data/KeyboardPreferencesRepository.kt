@@ -110,7 +110,7 @@ class KeyboardPreferencesRepository(context: Context) {
         updateSettings {
             it.copy(
                 heightPreset = KeyboardHeightPreset.NORMAL,
-                keyboardHeightDp = 0,
+                keyboardHeightDp = KeyboardSettings.DEFAULT_KEYBOARD_HEIGHT_DP,
                 customRowHeightDp = KeyboardSettings.DEFAULT_ROW_HEIGHT_DP,
                 customWidthFraction = KeyboardSettings.DEFAULT_WIDTH_FRACTION,
                 oneHandedMode = OneHandedMode.OFF,
@@ -283,7 +283,7 @@ class KeyboardPreferencesRepository(context: Context) {
         val cornerStyle = KeyCornerStyle.fromNameOrDefault(prefs.getString(K_CORNER_STYLE, null))
         val cornerRadiusDp = prefs.getFloat(K_CORNER_RADIUS_DP, cornerStyle.radiusDp).coerceIn(0f, 20f)
 
-        val rawKeyboardHeightDp = prefs.getInt(K_KEYBOARD_HEIGHT_DP, 0)
+        val rawKeyboardHeightDp = prefs.getInt(K_KEYBOARD_HEIGHT_DP, KeyboardSettings.DEFAULT_KEYBOARD_HEIGHT_DP)
         val safeKeyboardHeightDp = if (rawKeyboardHeightDp >= KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP) {
             rawKeyboardHeightDp.coerceAtMost(900)
         } else {

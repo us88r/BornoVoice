@@ -332,13 +332,15 @@ class CoreVoicePipelineTest {
         assertTrue(defaults.swipeDeleteEnabled)
         assertTrue(defaults.spacebarCursorControl)
         assertEquals("NORMAL", defaults.heightPreset.name)
-        assertEquals(50, defaults.customRowHeightDp)
+        assertEquals(339, defaults.keyboardHeightDp)
+        assertEquals(49, defaults.customRowHeightDp)
+        assertEquals(1.0f, defaults.keyboardWidthFraction, 0.0001f)
         assertEquals(1.0f, defaults.customWidthFraction, 0.0001f)
         assertEquals(OneHandedMode.OFF, defaults.oneHandedMode)
         assertTrue(defaults.isFloatingMode)
         assertEquals(1.0f, defaults.floatingWidthFraction, 0.0001f)
         assertEquals(0, defaults.floatingOffsetXDp)
-        assertEquals(82, defaults.floatingBottomLiftDp)
+        assertEquals(31, defaults.floatingBottomLiftDp)
         assertEquals(
             listOf(
                 KeyboardLanguageId.EN_QWERTY,

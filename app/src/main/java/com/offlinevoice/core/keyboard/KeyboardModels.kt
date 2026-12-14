@@ -134,8 +134,8 @@ data class KeyboardSettings(
     val spacebarCursorControl: Boolean = true,
     // Layout, Resize & Reposition
     val heightPreset: KeyboardHeightPreset = KeyboardHeightPreset.NORMAL,
-    val keyboardHeightDp: Int = 0, // 0 = follow effectiveRowHeightDp; otherwise explicit total height (>= 180dp, <= 55% screen)
-    val customRowHeightDp: Int = DEFAULT_ROW_HEIGHT_DP, // 0 = follow heightPreset; otherwise 28..96 dp
+    val keyboardHeightDp: Int = DEFAULT_KEYBOARD_HEIGHT_DP, // 0 = follow effectiveRowHeightDp; default 339dp (>= 180dp, <= 55% screen)
+    val customRowHeightDp: Int = DEFAULT_ROW_HEIGHT_DP, // 0 = follow heightPreset; default 49dp
     val customWidthFraction: Float = DEFAULT_WIDTH_FRACTION, // 0.75f..1.0f (1.0f = full screen width)
     val oneHandedMode: OneHandedMode = OneHandedMode.OFF,
     val isFloatingMode: Boolean = true,
@@ -165,7 +165,7 @@ data class KeyboardSettings(
         get() = effectiveWidthFraction < 0.995f || floatingBottomLiftDp > 0 || floatingOffsetXDp != 0 || isFloatingMode
 
     val hasCustomResizeOrMove: Boolean
-        get() = keyboardHeightDp >= MIN_KEYBOARD_HEIGHT_DP ||
+        get() = keyboardHeightDp != DEFAULT_KEYBOARD_HEIGHT_DP ||
             effectiveWidthFraction < 0.995f ||
             floatingBottomLiftDp != DEFAULT_BOTTOM_LIFT_DP ||
             floatingOffsetXDp != DEFAULT_OFFSET_X_DP ||
@@ -174,14 +174,15 @@ data class KeyboardSettings(
 
     companion object {
         const val MIN_KEYBOARD_HEIGHT_DP = 180
+        const val DEFAULT_KEYBOARD_HEIGHT_DP = 339
         const val MAX_KEYBOARD_HEIGHT_SCREEN_FRACTION = 0.55f
         const val MIN_ROW_HEIGHT_DP = 26
         const val MAX_ROW_HEIGHT_DP = 96
-        const val DEFAULT_ROW_HEIGHT_DP = 50
+        const val DEFAULT_ROW_HEIGHT_DP = 49
         const val MIN_WIDTH_FRACTION = 0.75f
         const val DEFAULT_WIDTH_FRACTION = 1.0f
         const val DEFAULT_OFFSET_X_DP = 0
-        const val DEFAULT_BOTTOM_LIFT_DP = 82
+        const val DEFAULT_BOTTOM_LIFT_DP = 31
         const val MAX_BOTTOM_LIFT_DP = 220
     }
 }
