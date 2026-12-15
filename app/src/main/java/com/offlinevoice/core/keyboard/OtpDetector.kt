@@ -1,0 +1,272 @@
+package com.offlinevoice.core.keyboard
+
+import java.util.Locale
+
+/**
+ * Pure-Kotlin OTP field classifier and verification code extractor.
+ *
+ * Designed for Android IMEs using zero-permission SMS Retriever broadcasts, clipboard
+ * notifications, and system autofill hints.
+ */
+object OtpDetector {
+
+    // Mirror of android.text.InputType bitmask constants (pure Kotlin, zero android.* deps)
+    const val TYPE_MASK_CLASS = 0x0000000F
+    const val TYPE_MASK_VARIATION = 0x00000FF0
+    const val TYPE_CLASS_TEXT = 0x00000001
+    const val TYPE_CLASS_NUMBER = 0x00000002
+    const val TYPE_NUMBER_VARIATION_PASSWORD = 0x00000010
+    const val TYPE_TEXT_VARIATION_VISIBLE_PASSWORD = 0x00000090
+    const val TYPE_TEXT_VARIATION_PASSWORD = 0x00000080
+
+    private val OTP_AUTOFILL_HINTS = setOf(
+        "smsotpcode",
+        "otp",
+        "onetimecode",
+        "one-time-code",
+        "2fa",
+        "verificationcode",
+        "securitycode",
+        "passcode",
+        "mfa",
+        "totp",
+        "authcode"
+    )
+
+    private val OTP_FIELD_KEYWORDS = listOf(
+        "otp",
+        "one-time",
+        "one time",
+        "verification",
+        "verify",
+        "security code",
+        "passcode",
+        "2fa",
+        "two-factor",
+        "two factor",
+        "auth code",
+        "login code",
+        "confirm code",
+        "confirmation code",
+        "sms code",
+        "pin code",
+        "enter code",
+        "6-digit",
+        "4-digit",
+        "digit code",
+        "ওটিপি",
+        "ভেরিফিকেশন",
+        "কোড",
+        "ओटीपी",
+        "कोड"
+    )
+
+    private val OTP_MESSAGE_KEYWORDS = listOf(
+        "otp",
+        "one-time",
+        "one time",
+        "verification",
+        "verify",
+        "security code",
+        "login code",
+        "sign-in code",
+        "signin code",
+        "confirmation code",
+        "passcode",
+        "auth code",
+        "2fa",
+        "pin",
+        "code",
+        "g-",
+        "fb-",
+        "ওটিপি",
+        "ভেরিফিকেশন",
+        "কোড",
+        "পিন",
+        "ओटीपी",
+        "कोड",
+        "सत्यापन"
+    )
+
+    // Matches prefixed codes like "G-482916", "FB-901234", or standalone 4..8 digit numeric codes
+    private val PREFIXED_NUMERIC_REGEX = Regex("""(?i)\b(?:G|FB|WA|TG|OTP)[-\s]?(\d{4,8})\b""")
+    private val STANDALONE_NUMERIC_REGEX = Regex("""(?<![+\d.,])\b(\d{4,8})\b(?![\d.,-])""")
+    // Matches 6..8 char uppercase alphanumeric codes containing both letters and digits (e.g. "A7K9P2")
+    private val ALPHANUMERIC_OTP_REGEX = Regex("""\b(?=[A-Z0-9]{6,8}\b)(?=.*[A-Z])(?=.*\d)[A-Z0-9]{6,8}\b""")
+    private val BARE_OTP_CLIPBOARD_REGEX = Regex("""^\s*(?:(?:G|FB|WA|OTP)[-\s]?)?(\d{4,8})\s*$""", RegexOption.IGNORE_CASE)
+    private val CURRENCY_PREFIX_REGEX = Regex("""(?i)(?:rs\.?|inr|bdt|tk\.?|usd|eur|gbp|\$|€|£|৳|₹)\s*$""")
+    private val PHONE_OR_HELPLINE_CONTEXT_REGEX = Regex("""(?i)(?:helpline|call|contact|support|phone|mobile|hotline|tel|dial|customer care)\s*[:\-]?\s*$""")
+    private val EXPIRY_SUFFIX_REGEX = Regex("""(?i)^\s*(?:min|mins|minute|minutes|sec|secs|second|seconds|hr|hrs|hour|hours|days?)\b""")
+
+    /**
+     * Determines whether the focused host input field is likely expecting an OTP / 2FA code.
+     */
+    fun isOtpField(
+        inputType: Int,
+        autofillHints: List<String> = emptyList(),
+        hintText: String? = null,
+        labelText: String? = null,
+        fieldName: String? = null
+    ): Boolean {
+        // 1. Explicit Android autofillHints (e.g. View.AUTOFILL_HINT_SMS_OTP, "oneTimeCode", "2fa")
+        for (rawHint in autofillHints) {
+            val normalized = rawHint.lowercase(Locale.ROOT).replace("_", "").replace(" ", "")
+            if (OTP_AUTOFILL_HINTS.any { normalized.contains(it) }) {
+                return true
+            }
+        }
+
+        // 2. Hint / label / fieldName keyword match
+        val combinedMeta = listOfNotNull(hintText, labelText, fieldName)
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+        if (combinedMeta.isNotBlank() && OTP_FIELD_KEYWORDS.any { combinedMeta.contains(it) }) {
+            return true
+        }
+
+        // 3. Number password (PIN / OTP boxes) or single-digit numeric OTP fields
+        val inputClass = inputType and TYPE_MASK_CLASS
+        val variation = inputType and TYPE_MASK_VARIATION
+        if (inputClass == TYPE_CLASS_NUMBER && variation == TYPE_NUMBER_VARIATION_PASSWORD) {
+            return true
+        }
+        if (inputClass == TYPE_CLASS_NUMBER && combinedMeta.contains("code")) {
+            return true
+        }
+
+        return false
+    }
+
+    /**
+     * Returns true when the focused field is a numeric or number-password input (common for OTP boxes).
+     */
+    fun isNumericInput(inputType: Int): Boolean {
+        return (inputType and TYPE_MASK_CLASS) == TYPE_CLASS_NUMBER
+    }
+
+    /**
+     * Extracts the most likely 4–8 digit numeric (or 6–8 char alphanumeric) OTP verification code
+     * from an SMS body or clipboard string.
+     *
+     * @param message Raw SMS text or clipboard content.
+     * @param requireContextKeyword When true (default, used for SMS or arbitrary clipboard strings),
+     *   requires an OTP/verification keyword unless the entire string is a bare 4–8 digit code.
+     *   When false (e.g. focused field is confirmed OTP and clipboard holds a bare code), accepts
+     *   a standalone 4–8 digit code directly while still rejecting years/amounts/phone numbers.
+     */
+    fun extractOtpCode(message: String, requireContextKeyword: Boolean = true): String? {
+        val trimmed = message.trim()
+        if (trimmed.isEmpty() || trimmed.length > 600) return null
+
+        // Normalize Bengali & Devanagari numerals to ASCII digits so localized SMS OTPs work too
+        val normalized = normalizeIndicDigits(trimmed)
+
+        // Fast path: bare clipboard OTP like "482916" or "G-482916"
+        val bareMatch = BARE_OTP_CLIPBOARD_REGEX.matchEntire(normalized)
+        if (bareMatch != null) {
+            val code = bareMatch.groupValues[1]
+            if (!isLikelyStandaloneYear(code) || !requireContextKeyword) {
+                return code
+            }
+        }
+
+        val lower = normalized.lowercase(Locale.ROOT)
+        val keywordPositions = findKeywordPositions(lower)
+        val hasContextKeyword = keywordPositions.isNotEmpty()
+
+        if (requireContextKeyword && !hasContextKeyword) {
+            // Still allow explicit Google/Facebook prefixed verification codes like "G-482916"
+            val prefixed = PREFIXED_NUMERIC_REGEX.find(normalized)
+            return prefixed?.groupValues?.getOrNull(1)
+        }
+
+        // Priority 1: Explicit prefixed codes like "G-482916" or "FB-901234"
+        PREFIXED_NUMERIC_REGEX.find(normalized)?.let { match ->
+            return match.groupValues[1]
+        }
+
+        // Priority 2: Score all 4..8 digit numeric candidates by proximity to OTP keywords & length
+        var bestCode: String? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (match in STANDALONE_NUMERIC_REGEX.findAll(normalized)) {
+            val code = match.groupValues[1]
+            val start = match.range.first
+            val end = match.range.last + 1
+
+            val before = normalized.substring(maxOf(0, start - 28), start)
+            val after = normalized.substring(end, minOf(normalized.length, end + 18))
+
+            // Skip currency amounts ("Rs. 1500", "৳5000") and helpline numbers ("Helpline: 16247")
+            if (CURRENCY_PREFIX_REGEX.containsMatchIn(before)) continue
+            if (PHONE_OR_HELPLINE_CONTEXT_REGEX.containsMatchIn(before)) continue
+            if (EXPIRY_SUFFIX_REGEX.containsMatchIn(after)) continue
+            if (!hasContextKeyword && isLikelyStandaloneYear(code)) continue
+
+            var score = when (code.length) {
+                6 -> 100
+                4 -> 85
+                5 -> 75
+                8 -> 70
+                7 -> 65
+                else -> 50
+            }
+
+            if (keywordPositions.isNotEmpty()) {
+                val minDist = keywordPositions.minOf { pos -> kotlin.math.abs(start - pos) }
+                // Strongly prefer numbers appearing right after/near an OTP keyword
+                score += (90 - minDist.coerceAtMost(90))
+                val precededByKeyword = keywordPositions.any { pos -> pos <= start && (start - pos) <= 45 }
+                if (precededByKeyword) score += 45
+            }
+
+            if (isLikelyStandaloneYear(code)) {
+                score -= 60
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestCode = code
+            }
+        }
+
+        if (bestCode != null) return bestCode
+
+        // Priority 3: 6..8 char uppercase alphanumeric OTP when message clearly contains OTP keywords
+        if (hasContextKeyword) {
+            ALPHANUMERIC_OTP_REGEX.find(normalized)?.let { return it.value }
+        }
+
+        return null
+    }
+
+    private fun findKeywordPositions(lower: String): List<Int> {
+        val positions = mutableListOf<Int>()
+        for (kw in OTP_MESSAGE_KEYWORDS) {
+            var idx = lower.indexOf(kw)
+            while (idx >= 0) {
+                positions.add(idx)
+                idx = lower.indexOf(kw, idx + kw.length)
+            }
+        }
+        return positions
+    }
+
+    private fun isLikelyStandaloneYear(code: String): Boolean {
+        if (code.length != 4) return false
+        val year = code.toIntOrNull() ?: return false
+        return year in 1990..2035
+    }
+
+    private fun normalizeIndicDigits(text: String): String {
+        val sb = StringBuilder(text.length)
+        for (ch in text) {
+            when (ch) {
+                in '\u09E6'..'\u09EF' -> sb.append(('0'.code + (ch.code - '\u09E6'.code)).toChar())
+                in '\u0966'..'\u096F' -> sb.append(('0'.code + (ch.code - '\u0966'.code)).toChar())
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+}

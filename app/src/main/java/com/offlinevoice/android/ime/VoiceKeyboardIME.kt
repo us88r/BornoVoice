@@ -42,6 +42,8 @@ import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SmartEnterAction
+import com.offlinevoice.core.keyboard.SmartEnterSpec
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.TextPredictionEngine
 import com.offlinevoice.core.keyboard.ThemeCategory
@@ -83,11 +85,19 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var sessionController: AndroidSpeechRecognizerController
     private lateinit var feedbackHelper: KeyboardFeedbackHelper
+    private lateinit var otpController: OtpAutoFillController
 
     private var currentSettings: KeyboardSettings = KeyboardSettings()
     private var currentTheme: KeyboardThemeSpec = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
     private var currentLayer: KeyboardLayer = KeyboardLayer.NORMAL
     private var activePanel: ActivePanel = ActivePanel.KEYBOARD
+    private var activeDetectedOtp: String? = null
+    private var currentEnterSpec: SmartEnterSpec = SmartEnterSpec(
+        action = SmartEnterAction.NEWLINE,
+        imeActionId = SmartEnterAction.IME_ACTION_NONE,
+        customLabel = null,
+        shouldSubmitAction = false
+    )
 
     // Phonetic composing & smart typing state
     private val composingBuffer = StringBuilder()
@@ -158,6 +168,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentTheme = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
         currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
         feedbackHelper = container.feedbackHelper
+        otpController = OtpAutoFillController(this) { otpCode, shouldAutoFill ->
+            handleDetectedOtp(otpCode, shouldAutoFill)
+        }
         sessionController = AndroidSpeechRecognizerController(
             context = this,
             scope = serviceScope
@@ -642,6 +655,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        updateSmartEnterSpec(attribute)
+    }
+
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         val container = BornoVoiceApplication.container(this)
@@ -653,6 +671,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         actionSuggestionWord = null
         editingSuggestionOriginal = null
         editingSuggestionBuffer.clear()
+        activeDetectedOtp = null
         activeVoiceHasComposing = false
         voiceTranslationStatus = null
         translateDebounceJob?.cancel()
@@ -673,8 +692,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             currentSettings.autoCapitalization && shouldAutoCapitalize() -> KeyboardLayer.SHIFT
             else -> KeyboardLayer.NORMAL
         }
+        updateSmartEnterSpec(info ?: currentInputEditorInfo)
         applyThemeStyling()
         keyboardCanvasView.applyState(currentSettings, currentLayer)
+        if (::otpController.isInitialized) {
+            otpController.onInputViewStarted(info ?: currentInputEditorInfo, container.clipboardHistory)
+        }
         refreshSuggestionsUI()
         if (::rootLayout.isInitialized) {
             ViewCompat.requestApplyInsets(rootLayout)
@@ -683,6 +706,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        activeDetectedOtp = null
+        if (::otpController.isInitialized) {
+            otpController.onInputViewFinished()
+        }
         if (isTranslateModeActive) {
             exitTranslateMode(commitPending = true)
         }
@@ -694,9 +721,53 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::otpController.isInitialized) {
+            otpController.onDestroy()
+        }
         translateDebounceJob?.cancel()
         sessionController.release()
         serviceScope.cancel()
+    }
+
+    private fun updateSmartEnterSpec(info: EditorInfo?) {
+        currentEnterSpec = SmartEnterAction.resolve(
+            imeOptions = info?.imeOptions ?: 0,
+            inputType = info?.inputType ?: 0,
+            actionLabel = info?.actionLabel?.toString(),
+            actionId = info?.actionId ?: 0
+        )
+        if (::keyboardCanvasView.isInitialized) {
+            keyboardCanvasView.setEnterAction(currentEnterSpec)
+        }
+    }
+
+    private fun handleDetectedOtp(code: String, shouldAutoFill: Boolean) {
+        if (code.isBlank()) return
+        val ic = currentInputConnection
+        if (shouldAutoFill && ic != null) {
+            val before = ic.getTextBeforeCursor(20, 0)?.toString().orEmpty()
+            val after = ic.getTextAfterCursor(20, 0)?.toString().orEmpty()
+            if (before.isEmpty() && after.isEmpty()) {
+                ic.commitText(code, 1)
+                otpController.markOtpConsumed(code)
+                activeDetectedOtp = null
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                refreshSuggestionsUI()
+                return
+            }
+        }
+        activeDetectedOtp = code
+        refreshSuggestionsUI()
+    }
+
+    private fun insertDetectedOtp(code: String) {
+        val ic = currentInputConnection ?: return
+        commitComposingIfNeeded()
+        ic.commitText(code, 1)
+        otpController.markOtpConsumed(code)
+        activeDetectedOtp = null
+        feedbackHelper.triggerKeyFeedback(currentSettings)
+        refreshSuggestionsUI()
     }
 
     // -------------------------------------------------------------------------
@@ -1194,17 +1265,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     shadowPreviousWord = shadowCurrentWord.toString()
                     shadowCurrentWord.clear()
                 }
-                val imeAction = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
-                    ?: EditorInfo.IME_ACTION_NONE
-                val isMultiLine = (currentInputEditorInfo?.inputType
-                    ?.and(android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) ?: 0) != 0
-                if (!isMultiLine && imeAction != EditorInfo.IME_ACTION_NONE &&
-                    imeAction != EditorInfo.IME_ACTION_UNSPECIFIED
-                ) {
-                    ic.performEditorAction(imeAction)
+                updateSmartEnterSpec(currentInputEditorInfo)
+                if (currentEnterSpec.shouldSubmitAction) {
+                    val actionHandled = ic.performEditorAction(currentEnterSpec.imeActionId)
+                    if (!actionHandled) {
+                        val defaultHandled = sendDefaultEditorAction(true)
+                        if (!defaultHandled) {
+                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                        }
+                    }
                 } else {
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                    ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                    ic.commitText("\n", 1)
                 }
                 updateAutoShiftAfterEdit()
                 refreshSuggestionsUI()
@@ -1606,6 +1678,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun refreshSuggestionsUI() {
         if (!::suggestionStripScroll.isInitialized) return
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
+        val detectedOtp = activeDetectedOtp
         // Universal compatibility: never hide suggestions based on EditorInfo.inputType
         val shouldShow = !voiceBusy &&
             !isTranslateModeActive &&
@@ -1613,7 +1686,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             (currentSettings.showSuggestionStrip ||
                 composingBuffer.isNotEmpty() ||
                 actionSuggestionWord != null ||
-                editingSuggestionOriginal != null)
+                editingSuggestionOriginal != null ||
+                detectedOtp != null)
 
         if (!shouldShow) {
             suggestionStripScroll.visibility = View.GONE
@@ -1634,7 +1708,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return
         }
 
-        // Mode C: Standard Real-time Suggestion Chips (tap to insert, long-press to Edit / Delete)
+        // Mode C: Standard Real-time Suggestion Chips + Smart OTP Auto-Fill Chip
         val (currentWord, previousWord) = extractWordContextBeforeCursor()
         val container = BornoVoiceApplication.container(this)
         val dictStore = container.userDictionary
@@ -1648,17 +1722,43 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             blockedWords = dictStore.deletedWords.value,
             savedSnippets = savedSnippets,
             caseMode = activeCaseMode,
-            maxResults = 4
+            maxResults = if (detectedOtp != null) 3 else 4
         )
 
-        if (candidates.isEmpty()) {
+        if (candidates.isEmpty() && detectedOtp == null) {
             suggestionStripScroll.visibility = View.GONE
             return
         }
 
         suggestionStripRow.removeAllViews()
+        if (detectedOtp != null) {
+            val accentBg = currentTheme.accent.toInt()
+            val accentFg = contrastText(accentBg)
+            val otpChip = TextView(this).apply {
+                text = "OTP: $detectedOtp"
+                contentDescription = "Auto-fill OTP $detectedOtp"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(accentFg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                background = rounded(fill = accentBg, radiusDp = 8f, stroke = null)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(4)
+                }
+                setOnClickListener { insertDetectedOtp(detectedOtp) }
+            }
+            suggestionStripRow.addView(otpChip)
+        }
         candidates.forEachIndexed { index, cand ->
-            val isHighlighted = index == 0 && (cand.isAutoCorrection || composingBuffer.isNotEmpty())
+            val isHighlighted = detectedOtp == null && index == 0 &&
+                (cand.isAutoCorrection || composingBuffer.isNotEmpty())
             val chipBg = if (isHighlighted) currentTheme.accent.toInt() else currentTheme.keyBg.toInt()
             val chipFg = if (isHighlighted) contrastText(chipBg) else currentTheme.keyText.toInt()
             val chip = TextView(this).apply {

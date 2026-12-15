@@ -58,6 +58,7 @@ class KeyboardFeedbackHelper(context: Context) {
         .setAudioAttributes(mediaAudioAttributes)
         .build()
 
+    private val soundPoolLock = Any()
     private val loadedStyleIds = LinkedHashMap<String, Int>(24, 0.75f, true)
     private val readySoundIds = ConcurrentHashMap.newKeySet<Int>()
     private val pendingPlays = ConcurrentHashMap<Int, PendingPlay>()
@@ -71,18 +72,21 @@ class KeyboardFeedbackHelper(context: Context) {
 
     init {
         soundPool.setOnLoadCompleteListener { pool, sampleId, status ->
-            if (status == 0) {
-                readySoundIds.add(sampleId)
-                val pending = pendingPlays.remove(sampleId)
-                if (pending != null) {
-                    try {
-                        pool.play(sampleId, pending.volume, pending.volume, 1, 0, pending.pitch)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "SoundPool onLoadComplete play failed: ${e.message}")
-                    }
+            val pending = synchronized(soundPoolLock) {
+                if (status == 0) {
+                    readySoundIds.add(sampleId)
+                    pendingPlays.remove(sampleId)
+                } else {
+                    pendingPlays.remove(sampleId)
+                    null
                 }
-            } else {
-                pendingPlays.remove(sampleId)
+            }
+            if (pending != null) {
+                try {
+                    pool.play(sampleId, pending.volume, pending.volume, 1, 0, pending.pitch)
+                } catch (e: Exception) {
+                    Log.w(TAG, "SoundPool onLoadComplete play failed: ${e.message}")
+                }
             }
         }
     }
@@ -154,13 +158,20 @@ class KeyboardFeedbackHelper(context: Context) {
         val clampedVol = volume.coerceIn(0.08f, 1.0f)
         val clampedPitch = pitchMultiplier.coerceIn(0.75f, 1.25f)
 
-        val existingSoundId = loadedStyleIds[profile.id]
+        val existingSoundId = synchronized(soundPoolLock) { loadedStyleIds[profile.id] }
         if (existingSoundId != null && existingSoundId != 0) {
-            if (readySoundIds.contains(existingSoundId)) {
+            val shouldPlayNow = synchronized(soundPoolLock) {
+                if (readySoundIds.contains(existingSoundId)) {
+                    true
+                } else {
+                    pendingPlays[existingSoundId] = PendingPlay(clampedVol, clampedPitch)
+                    false
+                }
+            }
+            if (shouldPlayNow) {
                 val streamId = soundPool.play(existingSoundId, clampedVol, clampedVol, 1, 0, clampedPitch)
                 if (streamId != 0) return
             } else {
-                pendingPlays[existingSoundId] = PendingPlay(clampedVol, clampedPitch)
                 return
             }
         }
@@ -182,12 +193,25 @@ class KeyboardFeedbackHelper(context: Context) {
         }
 
         if (wavFile.exists() && wavFile.length() >= 100L) {
-            evictOldestLoadedSoundIfNeeded()
-            val newId = soundPool.load(wavFile.absolutePath, 1)
-            if (newId != 0) {
-                loadedStyleIds[profile.id] = newId
-                pendingPlays[newId] = PendingPlay(clampedVol, clampedPitch)
-                return
+            val playImmediatelyId = synchronized(soundPoolLock) {
+                evictOldestLoadedSoundIfNeeded()
+                val newId = soundPool.load(wavFile.absolutePath, 1)
+                if (newId != 0) {
+                    loadedStyleIds[profile.id] = newId
+                    if (readySoundIds.contains(newId)) {
+                        newId
+                    } else {
+                        pendingPlays[newId] = PendingPlay(clampedVol, clampedPitch)
+                        -1
+                    }
+                } else {
+                    0
+                }
+            }
+            if (playImmediatelyId == -1) return
+            if (playImmediatelyId > 0) {
+                val streamId = soundPool.play(playImmediatelyId, clampedVol, clampedVol, 1, 0, clampedPitch)
+                if (streamId != 0) return
             }
         }
 
@@ -256,25 +280,38 @@ class KeyboardFeedbackHelper(context: Context) {
         val clampedVol = volume.coerceIn(0.08f, 1.0f)
         val clampedPitch = pitch.coerceIn(0.75f, 1.25f)
 
-        if (loadedCustomPath != path || loadedCustomSoundId == 0) {
-            if (loadedCustomSoundId != 0) {
-                readySoundIds.remove(loadedCustomSoundId)
-                pendingPlays.remove(loadedCustomSoundId)
-                runCatching { soundPool.unload(loadedCustomSoundId) }
+        val customResult = synchronized(soundPoolLock) {
+            if (loadedCustomPath != path || loadedCustomSoundId == 0) {
+                if (loadedCustomSoundId != 0) {
+                    readySoundIds.remove(loadedCustomSoundId)
+                    pendingPlays.remove(loadedCustomSoundId)
+                    runCatching { soundPool.unload(loadedCustomSoundId) }
+                }
+                loadedCustomPath = path
+                val soundId = soundPool.load(path, 1)
+                if (soundId != 0) {
+                    loadedCustomSoundId = soundId
+                    if (readySoundIds.contains(soundId)) {
+                        soundId
+                    } else {
+                        pendingPlays[soundId] = PendingPlay(clampedVol, clampedPitch)
+                        -1
+                    }
+                } else {
+                    0
+                }
+            } else if (readySoundIds.contains(loadedCustomSoundId)) {
+                loadedCustomSoundId
+            } else {
+                pendingPlays[loadedCustomSoundId] = PendingPlay(clampedVol, clampedPitch)
+                -1
             }
-            loadedCustomPath = path
-            val soundId = soundPool.load(path, 1)
-            if (soundId != 0) {
-                loadedCustomSoundId = soundId
-                pendingPlays[soundId] = PendingPlay(clampedVol, clampedPitch)
-                return
-            }
-        } else if (readySoundIds.contains(loadedCustomSoundId)) {
-            val streamId = soundPool.play(loadedCustomSoundId, clampedVol, clampedVol, 1, 0, clampedPitch)
+        }
+
+        if (customResult == -1) return
+        if (customResult > 0) {
+            val streamId = soundPool.play(customResult, clampedVol, clampedVol, 1, 0, clampedPitch)
             if (streamId != 0) return
-        } else {
-            pendingPlays[loadedCustomSoundId] = PendingPlay(clampedVol, clampedPitch)
-            return
         }
 
         // Fallback via MediaPlayer for longer/unusual custom audio encodings

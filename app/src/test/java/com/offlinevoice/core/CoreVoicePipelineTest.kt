@@ -16,8 +16,10 @@ import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.KeypressSoundCategory
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OtpDetector
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SmartEnterAction
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.SuggestionsBackupData
 import com.offlinevoice.core.keyboard.TextPredictionEngine
@@ -26,6 +28,7 @@ import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
 import com.offlinevoice.core.keyboard.TransliterationEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -555,5 +558,115 @@ class CoreVoicePipelineTest {
         assertTrue(TranslationLanguageCatalog.supportedLanguages.any { it.code == "bn" && it.romanizedLabel == "Banglish" })
         assertTrue(TranslationLanguageCatalog.supportedLanguages.any { it.code == "hi" && it.romanizedLabel == "Hinglish" })
         assertFalse(TranslationLanguageCatalog.translateTargetOptions.any { it.code == "auto" })
+    }
+
+    @Test
+    fun otpDetectorClassifiesFieldsAndExtractsVerificationCodesAccurately() {
+        // OTP field detection via autofillHints, hintText, and number-password inputType
+        assertTrue(
+            OtpDetector.isOtpField(
+                inputType = OtpDetector.TYPE_CLASS_NUMBER,
+                autofillHints = listOf("smsOTPCode")
+            )
+        )
+        assertTrue(
+            OtpDetector.isOtpField(
+                inputType = OtpDetector.TYPE_CLASS_NUMBER or OtpDetector.TYPE_NUMBER_VARIATION_PASSWORD
+            )
+        )
+        assertTrue(
+            OtpDetector.isOtpField(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                hintText = "Enter 6-digit verification code"
+            )
+        )
+        assertTrue(
+            OtpDetector.isOtpField(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                labelText = "আপনার ওটিপি কোড দিন"
+            )
+        )
+        assertFalse(
+            OtpDetector.isOtpField(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                hintText = "Write a message"
+            )
+        )
+
+        // Code extraction from real-world SMS & clipboard strings
+        assertEquals("482916", OtpDetector.extractOtpCode("G-482916 is your Google verification code."))
+        assertEquals(
+            "739104",
+            OtpDetector.extractOtpCode("Your OTP is 739104 valid for 5 mins. Helpline: 16247")
+        )
+        assertEquals(
+            "558291",
+            OtpDetector.extractOtpCode("আপনার ওটিপি কোড ৫৫৮২৯১। কারো সাথে শেয়ার করবেন না।")
+        )
+        assertEquals(
+            "849201",
+            OtpDetector.extractOtpCode("849201", requireContextKeyword = false)
+        )
+        assertEquals(
+            "A7K9P2",
+            OtpDetector.extractOtpCode("Your security code is A7K9P2 for login.")
+        )
+        // Rejects phone numbers and non-OTP currency/year strings
+        assertNull(OtpDetector.extractOtpCode("Call me at +8801712345678 tomorrow"))
+        assertNull(OtpDetector.extractOtpCode("Paid Rs. 1500 in 2025"))
+    }
+
+    @Test
+    fun smartEnterActionResolvesDynamicImeActionsAndMultilineRules() {
+        val go = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_GO,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertEquals(SmartEnterAction.GO, go.action)
+        assertTrue(go.shouldSubmitAction)
+        assertEquals(SmartEnterAction.IME_ACTION_GO, go.imeActionId)
+
+        val search = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_SEARCH,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertEquals(SmartEnterAction.SEARCH, search.action)
+        assertTrue(search.shouldSubmitAction)
+
+        val send = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_SEND,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertEquals(SmartEnterAction.SEND, send.action)
+        assertTrue(send.shouldSubmitAction)
+
+        val next = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_NEXT,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertEquals(SmartEnterAction.NEXT, next.action)
+        assertTrue(next.shouldSubmitAction)
+
+        val done = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_DONE,
+            inputType = OtpDetector.TYPE_CLASS_NUMBER
+        )
+        assertEquals(SmartEnterAction.DONE, done.action)
+        assertTrue(done.shouldSubmitAction)
+
+        // Multi-line fields and IME_FLAG_NO_ENTER_ACTION must insert a newline
+        val multiLine = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_SEND,
+            inputType = OtpDetector.TYPE_CLASS_TEXT or SmartEnterAction.TYPE_TEXT_FLAG_MULTI_LINE
+        )
+        assertEquals(SmartEnterAction.NEWLINE, multiLine.action)
+        assertFalse(multiLine.shouldSubmitAction)
+
+        val noEnterAction = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_DONE or SmartEnterAction.IME_FLAG_NO_ENTER_ACTION,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertEquals(SmartEnterAction.NEWLINE, noEnterAction.action)
+        assertFalse(noEnterAction.shouldSubmitAction)
     }
 }

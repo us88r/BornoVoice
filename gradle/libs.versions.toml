@@ -44,6 +44,7 @@ sherpaOnnx = "8.6.10"
 documentfile = "1.0.1"
 mlkitTranslate = "17.0.3"
 mlkitLanguageId = "17.0.6"
+playServicesAuthApiPhone = "18.1.0"
 
 
 [libraries]
@@ -102,6 +103,7 @@ sherpa-onnx = { group = "com.bihe0832.android", name = "lib-sherpa-onnx", versio
 androidx-documentfile = { group = "androidx.documentfile", name = "documentfile", version.ref = "documentfile" }
 mlkit-translate = { group = "com.google.mlkit", name = "translate", version.ref = "mlkitTranslate" }
 mlkit-language-id = { group = "com.google.mlkit", name = "language-id", version.ref = "mlkitLanguageId" }
+play-services-auth-api-phone = { group = "com.google.android.gms", name = "play-services-auth-api-phone", version.ref = "playServicesAuthApiPhone" }
 
 
 [plugins]

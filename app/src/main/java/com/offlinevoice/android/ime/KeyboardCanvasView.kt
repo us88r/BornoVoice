@@ -28,6 +28,8 @@ import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.SmartEnterAction
+import com.offlinevoice.core.keyboard.SmartEnterSpec
 import com.offlinevoice.core.keyboard.ThemeSurfaceStyle
 import java.io.File
 import kotlin.math.abs
@@ -66,6 +68,12 @@ class KeyboardCanvasView(
     private var rows: List<List<KeySpec>> = emptyList()
     private val keyBounds = mutableListOf<KeyBounds>()
     private var targetCanvasHeightPx: Int = 0
+    private var enterSpec: SmartEnterSpec = SmartEnterSpec(
+        action = SmartEnterAction.NEWLINE,
+        imeActionId = SmartEnterAction.IME_ACTION_NONE,
+        customLabel = null,
+        shouldSubmitAction = false
+    )
 
     private var customBgPathLoaded: String? = null
     private var customBgBlurLoaded: Float = -1f
@@ -148,9 +156,28 @@ class KeyboardCanvasView(
     private val dstRect = Rect()
     private val backspaceDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_backspace)
         ?.mutate()
+    private val enterReturnDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_enter_return)
+        ?.mutate()
+    private val enterGoDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_enter_go)
+        ?.mutate()
+    private val enterSendDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_enter_send)
+        ?.mutate()
+    private val enterSearchDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_enter_search)
+        ?.mutate()
+    private val enterNextDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_enter_next)
+        ?.mutate()
+    private val enterDoneDrawable = ContextCompat.getDrawable(context, R.drawable.ic_keyboard_enter_done)
+        ?.mutate()
 
     init {
         rebuildRows()
+    }
+
+    fun setEnterAction(spec: SmartEnterSpec) {
+        if (enterSpec != spec) {
+            enterSpec = spec
+            invalidate()
+        }
     }
 
     fun currentRowCount(): Int = rows.size.coerceAtLeast(4)
@@ -467,6 +494,49 @@ class KeyboardCanvasView(
                 DrawableCompat.setTint(backspaceDrawable, textColor)
                 backspaceDrawable.setBounds(left, top, left + iconSize, top + iconSize)
                 backspaceDrawable.draw(canvas)
+            } else if (spec.action is KeyAction.Enter) {
+                val customLabel = enterSpec.customLabel
+                val enterIcon = when (enterSpec.action) {
+                    SmartEnterAction.GO -> enterGoDrawable
+                    SmartEnterAction.SEND -> enterSendDrawable
+                    SmartEnterAction.SEARCH -> enterSearchDrawable
+                    SmartEnterAction.NEXT -> enterNextDrawable
+                    SmartEnterAction.DONE -> enterDoneDrawable
+                    SmartEnterAction.PREVIOUS -> null
+                    SmartEnterAction.NEWLINE -> enterReturnDrawable
+                }
+                if (!customLabel.isNullOrEmpty() && rect.width() >= dp(44f)) {
+                    labelPaint.color = textColor
+                    labelPaint.typeface = Typeface.DEFAULT_BOLD
+                    var desiredTextSize = sp(12.5f * textScale)
+                    labelPaint.textSize = desiredTextSize
+                    val maxLabelW = (rect.width() - dp(6f)).coerceAtLeast(dp(12f))
+                    val measuredW = labelPaint.measureText(customLabel)
+                    if (measuredW > maxLabelW && measuredW > 0f) {
+                        desiredTextSize *= (maxLabelW / measuredW).coerceIn(0.6f, 1f)
+                        labelPaint.textSize = desiredTextSize
+                    }
+                    val baselineY = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
+                    canvas.drawText(customLabel, rect.centerX(), baselineY, labelPaint)
+                } else if (enterIcon != null) {
+                    val iconSize = minOf(
+                        dp(22f * textScale),
+                        rect.height() * 0.56f,
+                        rect.width() * 0.56f
+                    ).toInt().coerceAtLeast(dp(12f).toInt())
+                    val left = (rect.centerX() - iconSize / 2f).toInt()
+                    val top = (rect.centerY() - iconSize / 2f).toInt()
+                    DrawableCompat.setTint(enterIcon, textColor)
+                    enterIcon.setBounds(left, top, left + iconSize, top + iconSize)
+                    enterIcon.draw(canvas)
+                } else {
+                    val fallbackText = enterSpec.action.fallbackLabel
+                    labelPaint.color = textColor
+                    labelPaint.typeface = Typeface.DEFAULT_BOLD
+                    labelPaint.textSize = sp(13f * textScale)
+                    val baselineY = rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
+                    canvas.drawText(fallbackText, rect.centerX(), baselineY, labelPaint)
+                }
             } else {
                 labelPaint.color = textColor
                 var desiredTextSize = when {
