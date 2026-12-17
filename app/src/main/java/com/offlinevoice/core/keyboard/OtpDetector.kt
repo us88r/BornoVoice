@@ -15,9 +15,12 @@ object OtpDetector {
     const val TYPE_MASK_VARIATION = 0x00000FF0
     const val TYPE_CLASS_TEXT = 0x00000001
     const val TYPE_CLASS_NUMBER = 0x00000002
+    const val TYPE_CLASS_PHONE = 0x00000003
+    const val TYPE_CLASS_DATETIME = 0x00000004
     const val TYPE_NUMBER_VARIATION_PASSWORD = 0x00000010
     const val TYPE_TEXT_VARIATION_VISIBLE_PASSWORD = 0x00000090
     const val TYPE_TEXT_VARIATION_PASSWORD = 0x00000080
+    const val TYPE_TEXT_FLAG_MULTI_LINE = 0x00020000
 
     private val OTP_AUTOFILL_HINTS = setOf(
         "smsotpcode",
@@ -31,6 +34,34 @@ object OtpDetector {
         "mfa",
         "totp",
         "authcode"
+    )
+
+    private val NUMERIC_AUTOFILL_HINTS = setOf(
+        "phone",
+        "phonenumber",
+        "phonenational",
+        "mobilenumber",
+        "mobile",
+        "tel",
+        "postalcode",
+        "zipcode"
+    )
+
+    private val NUMERIC_FIELD_KEYWORDS = listOf(
+        "mobile number",
+        "phone number",
+        "telephone",
+        "contact number",
+        "enter mobile",
+        "enter phone",
+        "enter pin",
+        "pin number",
+        "atm pin",
+        "zip code",
+        "postal code",
+        "মোবাইল নম্বর",
+        "ফোন নম্বর",
+        "পিন"
     )
 
     private val OTP_FIELD_KEYWORDS = listOf(
@@ -138,10 +169,65 @@ object OtpDetector {
     }
 
     /**
-     * Returns true when the focused field is a numeric or number-password input (common for OTP boxes).
+     * Returns true when the focused field is a numeric, number-password, phone, or datetime input.
      */
     fun isNumericInput(inputType: Int): Boolean {
-        return (inputType and TYPE_MASK_CLASS) == TYPE_CLASS_NUMBER
+        val inputClass = inputType and TYPE_MASK_CLASS
+        return inputClass == TYPE_CLASS_NUMBER ||
+            inputClass == TYPE_CLASS_PHONE ||
+            inputClass == TYPE_CLASS_DATETIME
+    }
+
+    /**
+     * Returns true when focusing this input field should automatically switch the keyboard layout
+     * to the 0-9 Number Pad (numeric, phone, number-password, OTP/PIN, or mobile number fields),
+     * and false when it should stay in Standard Text Mode (`TYPE_CLASS_TEXT` or non-numeric).
+     */
+    fun shouldUseNumberPad(
+        inputType: Int,
+        autofillHints: List<String> = emptyList(),
+        hintText: String? = null,
+        labelText: String? = null,
+        fieldName: String? = null
+    ): Boolean {
+        val inputClass = inputType and TYPE_MASK_CLASS
+        if (inputClass == TYPE_CLASS_NUMBER ||
+            inputClass == TYPE_CLASS_PHONE ||
+            inputClass == TYPE_CLASS_DATETIME
+        ) {
+            return true
+        }
+
+        // Standard text passwords require letters/symbols rather than pure Number Pad
+        val variation = inputType and TYPE_MASK_VARIATION
+        if (inputClass == TYPE_CLASS_TEXT && variation == TYPE_TEXT_VARIATION_PASSWORD) {
+            return false
+        }
+
+        // Multiline text editors should always remain in Standard Text Mode
+        if ((inputType and TYPE_TEXT_FLAG_MULTI_LINE) != 0) {
+            return false
+        }
+
+        if (isOtpField(inputType, autofillHints, hintText, labelText, fieldName)) {
+            return true
+        }
+
+        for (rawHint in autofillHints) {
+            val normalized = rawHint.lowercase(Locale.ROOT).replace("_", "").replace(" ", "")
+            if (NUMERIC_AUTOFILL_HINTS.any { normalized.contains(it) }) {
+                return true
+            }
+        }
+
+        val combinedMeta = listOfNotNull(hintText, labelText, fieldName)
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+        if (combinedMeta.isNotBlank() && NUMERIC_FIELD_KEYWORDS.any { combinedMeta.contains(it) }) {
+            return true
+        }
+
+        return false
     }
 
     /**

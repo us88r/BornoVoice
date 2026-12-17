@@ -40,7 +40,8 @@ enum class SettingsSection(val title: String) {
     PREFERENCES("Preferences"),
     THEMES("Theme"),
     CLIPBOARD("Clipboard"),
-    SUGGESTIONS("Suggestions")
+    SUGGESTIONS("Suggestions"),
+    PERMISSIONS("Permissions")
 }
 
 data class VoiceWorkspaceUiState(

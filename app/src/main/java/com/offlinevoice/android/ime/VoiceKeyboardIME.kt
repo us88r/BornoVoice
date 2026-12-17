@@ -40,6 +40,7 @@ import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OtpDetector
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
 import com.offlinevoice.core.keyboard.SmartEnterAction
@@ -168,7 +169,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentTheme = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
         currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
         feedbackHelper = container.feedbackHelper
-        otpController = OtpAutoFillController(this) { otpCode, shouldAutoFill ->
+        otpController = OtpAutoFillController(
+            context = this,
+            otpInboxStore = container.otpInboxStore,
+            scope = serviceScope
+        ) { otpCode, shouldAutoFill ->
             handleDetectedOtp(otpCode, shouldAutoFill)
         }
         sessionController = AndroidSpeechRecognizerController(
@@ -658,6 +663,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         updateSmartEnterSpec(attribute)
+        if (isInputViewShown && ::keyboardCanvasView.isInitialized) {
+            val container = BornoVoiceApplication.container(this)
+            currentLayer = resolveInitialKeyboardLayer(attribute)
+            applyThemeStyling()
+            keyboardCanvasView.applyState(currentSettings, currentLayer)
+            if (::otpController.isInitialized) {
+                otpController.onInputViewStarted(attribute, container.clipboardHistory)
+            }
+            refreshSuggestionsUI()
+        }
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -687,16 +702,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentTheme = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
         renderActiveBodyPanel()
 
-        currentLayer = when {
-            currentSettings.allCapsLock -> KeyboardLayer.CAPS_LOCK
-            currentSettings.autoCapitalization && shouldAutoCapitalize() -> KeyboardLayer.SHIFT
-            else -> KeyboardLayer.NORMAL
-        }
-        updateSmartEnterSpec(info ?: currentInputEditorInfo)
+        val activeInfo = info ?: currentInputEditorInfo
+        currentLayer = resolveInitialKeyboardLayer(activeInfo)
+        updateSmartEnterSpec(activeInfo)
         applyThemeStyling()
         keyboardCanvasView.applyState(currentSettings, currentLayer)
         if (::otpController.isInitialized) {
-            otpController.onInputViewStarted(info ?: currentInputEditorInfo, container.clipboardHistory)
+            otpController.onInputViewStarted(activeInfo, container.clipboardHistory)
         }
         refreshSuggestionsUI()
         if (::rootLayout.isInitialized) {
@@ -729,6 +741,28 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         serviceScope.cancel()
     }
 
+    private fun resolveInitialKeyboardLayer(info: EditorInfo?): KeyboardLayer {
+        val inputType = info?.inputType ?: 0
+        val autofillHints = if (::otpController.isInitialized) {
+            otpController.extractAutofillHints(info)
+        } else {
+            emptyList()
+        }
+        val useNumberPad = OtpDetector.shouldUseNumberPad(
+            inputType = inputType,
+            autofillHints = autofillHints,
+            hintText = info?.hintText?.toString(),
+            labelText = info?.label?.toString(),
+            fieldName = info?.fieldName?.toString()
+        )
+        return when {
+            useNumberPad -> KeyboardLayer.NUMBER_PAD
+            currentSettings.allCapsLock -> KeyboardLayer.CAPS_LOCK
+            currentSettings.autoCapitalization && shouldAutoCapitalize() -> KeyboardLayer.SHIFT
+            else -> KeyboardLayer.NORMAL
+        }
+    }
+
     private fun updateSmartEnterSpec(info: EditorInfo?) {
         currentEnterSpec = SmartEnterAction.resolve(
             imeOptions = info?.imeOptions ?: 0,
@@ -748,12 +782,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             val before = ic.getTextBeforeCursor(20, 0)?.toString().orEmpty()
             val after = ic.getTextAfterCursor(20, 0)?.toString().orEmpty()
             if (before.isEmpty() && after.isEmpty()) {
-                ic.commitText(code, 1)
-                otpController.markOtpConsumed(code)
-                activeDetectedOtp = null
-                feedbackHelper.triggerKeyFeedback(currentSettings)
-                refreshSuggestionsUI()
-                return
+                val committed = runCatching { ic.commitText(code, 1) }.getOrDefault(false)
+                if (committed) {
+                    otpController.markOtpConsumed(code)
+                    activeDetectedOtp = null
+                    feedbackHelper.triggerKeyFeedback(currentSettings)
+                    refreshSuggestionsUI()
+                    return
+                } else {
+                    otpController.markAutoFillAttemptFailed(code)
+                }
             }
         }
         activeDetectedOtp = code
@@ -763,11 +801,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun insertDetectedOtp(code: String) {
         val ic = currentInputConnection ?: return
         commitComposingIfNeeded()
-        ic.commitText(code, 1)
-        otpController.markOtpConsumed(code)
-        activeDetectedOtp = null
-        feedbackHelper.triggerKeyFeedback(currentSettings)
-        refreshSuggestionsUI()
+        val committed = runCatching { ic.commitText(code, 1) }.getOrDefault(false)
+        if (committed) {
+            otpController.markOtpConsumed(code)
+            activeDetectedOtp = null
+            feedbackHelper.triggerKeyFeedback(currentSettings)
+            refreshSuggestionsUI()
+        } else {
+            otpController.markAutoFillAttemptFailed(code)
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1284,7 +1326,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
             KeyAction.ToggleSymbols -> {
                 commitComposingIfNeeded()
-                currentLayer = if (currentLayer == KeyboardLayer.SYMBOLS_1 || currentLayer == KeyboardLayer.SYMBOLS_2) {
+                currentLayer = if (
+                    currentLayer == KeyboardLayer.NUMBER_PAD ||
+                    currentLayer == KeyboardLayer.SYMBOLS_1 ||
+                    currentLayer == KeyboardLayer.SYMBOLS_2
+                ) {
                     if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
                 } else {
                     KeyboardLayer.SYMBOLS_1
@@ -1294,10 +1340,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             KeyAction.ToggleSymbolsAlt -> {
-                currentLayer = if (currentLayer == KeyboardLayer.SYMBOLS_2) {
-                    KeyboardLayer.SYMBOLS_1
-                } else {
-                    KeyboardLayer.SYMBOLS_2
+                currentLayer = when (currentLayer) {
+                    KeyboardLayer.SYMBOLS_2 -> KeyboardLayer.SYMBOLS_1
+                    KeyboardLayer.NUMBER_PAD -> KeyboardLayer.SYMBOLS_2
+                    else -> KeyboardLayer.SYMBOLS_2
                 }
                 keyboardCanvasView.applyState(currentSettings, currentLayer)
             }
@@ -1467,6 +1513,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun handleTextInput(output: String) {
         val ic = currentInputConnection ?: return
         val isPhonetic = currentSettings.activeLanguage.isPhonetic &&
+            currentLayer != KeyboardLayer.NUMBER_PAD &&
             currentLayer != KeyboardLayer.SYMBOLS_1 &&
             currentLayer != KeyboardLayer.SYMBOLS_2
 
@@ -1927,6 +1974,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun updateAutoShiftAfterEdit() {
         if (!currentSettings.autoCapitalization ||
             currentLayer == KeyboardLayer.CAPS_LOCK ||
+            currentLayer == KeyboardLayer.NUMBER_PAD ||
             currentLayer == KeyboardLayer.SYMBOLS_1 ||
             currentLayer == KeyboardLayer.SYMBOLS_2 ||
             currentSettings.activeLanguage.isPhonetic

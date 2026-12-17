@@ -1,15 +1,22 @@
 package com.offlinevoice.android.util
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
+import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
+import com.offlinevoice.android.ime.BornoVoiceOtpNotificationService
 import com.offlinevoice.android.ime.VoiceKeyboardIME
 
 object ClipboardHelper {
@@ -23,8 +30,19 @@ object ClipboardHelper {
 data class SystemIntegrationStatus(
     val hasMicPermission: Boolean,
     val isImeEnabled: Boolean,
-    val isImeDefault: Boolean
-)
+    val isImeDefault: Boolean,
+    val hasReceiveSmsPermission: Boolean = false,
+    val hasReadSmsPermission: Boolean = false,
+    val isNotificationListenerEnabled: Boolean = false,
+    val isIgnoringBatteryOptimizations: Boolean = false,
+    val hasSystemAutofillEnabled: Boolean = true
+) {
+    val hasAllSmsOtpPermissions: Boolean
+        get() = hasReceiveSmsPermission && hasReadSmsPermission
+
+    val isOtpAutoFillReady: Boolean
+        get() = hasAllSmsOtpPermissions || isNotificationListenerEnabled
+}
 
 object SystemStatusChecker {
 
@@ -32,13 +50,62 @@ object SystemStatusChecker {
         return SystemIntegrationStatus(
             hasMicPermission = hasMicPermission(context),
             isImeEnabled = isVoiceKeyboardEnabled(context),
-            isImeDefault = isVoiceKeyboardSelected(context)
+            isImeDefault = isVoiceKeyboardSelected(context),
+            hasReceiveSmsPermission = hasReceiveSmsPermission(context),
+            hasReadSmsPermission = hasReadSmsPermission(context),
+            isNotificationListenerEnabled = isNotificationListenerEnabled(context),
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
+            hasSystemAutofillEnabled = hasSystemAutofillEnabled(context)
         )
     }
 
     fun hasMicPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasReceiveSmsPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasReadSmsPermission(context: Context): Boolean {
+        return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    fun isNotificationListenerEnabled(context: Context): Boolean {
+        val component = ComponentName(context, BornoVoiceOtpNotificationService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            if (nm != null) {
+                val granted = runCatching { nm.isNotificationListenerAccessGranted(component) }
+                    .getOrDefault(false)
+                if (granted) return true
+            }
+        }
+        val flat = Settings.Secure.getString(
+            context.contentResolver,
+            "enabled_notification_listeners"
+        ) ?: return false
+        val shortName = component.flattenToShortString()
+        val fullName = component.flattenToString()
+        return flat.split(":").any { entry ->
+            entry.equals(shortName, ignoreCase = true) || entry.equals(fullName, ignoreCase = true)
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+    }
+
+    fun hasSystemAutofillEnabled(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        val am = context.getSystemService(AutofillManager::class.java) ?: return true
+        return runCatching {
+            !am.isAutofillSupported || am.hasEnabledAutofillServices()
+        }.getOrDefault(true)
     }
 
     fun isVoiceKeyboardEnabled(context: Context): Boolean {
@@ -61,14 +128,65 @@ object SystemStatusChecker {
     }
 
     fun openInputMethodSettings(context: Context) {
-        val intent = Intent(Settings.ACTION_INPUT_METHOD_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
+        startSafely(context, Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
     }
 
     fun showInputMethodPicker(context: Context) {
+        if (!isVoiceKeyboardEnabled(context)) {
+            openInputMethodSettings(context)
+            return
+        }
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showInputMethodPicker()
+    }
+
+    fun openNotificationListenerSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val detailIntent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                putExtra(
+                    Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    ComponentName(context, BornoVoiceOtpNotificationService::class.java).flattenToString()
+                )
+            }
+            if (startSafely(context, detailIntent)) return
+        }
+        startSafely(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+    }
+
+    @SuppressLint("BatteryLife")
+    fun openBatteryOptimizationSettings(context: Context) {
+        val directIntent = Intent(
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${context.packageName}")
+        )
+        if (!startSafely(context, directIntent)) {
+            startSafely(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }
+    }
+
+    fun openAppDetailsSettings(context: Context) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        )
+        startSafely(context, intent)
+    }
+
+    fun openAutofillSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+            if (startSafely(context, intent)) return
+        }
+        startSafely(context, Intent(Settings.ACTION_SETTINGS))
+    }
+
+    private fun startSafely(context: Context, intent: Intent): Boolean {
+        return runCatching {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
     }
 }

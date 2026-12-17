@@ -669,4 +669,65 @@ class CoreVoicePipelineTest {
         assertEquals(SmartEnterAction.NEWLINE, noEnterAction.action)
         assertFalse(noEnterAction.shouldSubmitAction)
     }
+
+    @Test
+    fun numberPadLayoutAndAutomaticModeSwitchingWorkForAllFieldTypes() {
+        val numberPadRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.BN_PROBHAT,
+            layer = KeyboardLayer.NUMBER_PAD,
+            showNumberRow = true
+        )
+        assertEquals(4, numberPadRows.size)
+        val allLabels = numberPadRows.flatten().map { it.label }
+        for (digit in listOf("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")) {
+            assertTrue("Number Pad must contain $digit", allLabels.contains(digit))
+        }
+        assertTrue(allLabels.contains("⌫"))
+        assertTrue(allLabels.contains("↵"))
+
+        // Numeric, phone, number-password, datetime, and OTP/PIN/mobile fields trigger Number Pad
+        assertTrue(OtpDetector.shouldUseNumberPad(OtpDetector.TYPE_CLASS_NUMBER))
+        assertTrue(OtpDetector.shouldUseNumberPad(OtpDetector.TYPE_CLASS_PHONE))
+        assertTrue(OtpDetector.shouldUseNumberPad(OtpDetector.TYPE_CLASS_NUMBER or OtpDetector.TYPE_NUMBER_VARIATION_PASSWORD))
+        assertTrue(OtpDetector.shouldUseNumberPad(OtpDetector.TYPE_CLASS_DATETIME))
+        assertTrue(
+            OtpDetector.shouldUseNumberPad(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                autofillHints = listOf("oneTimeCode")
+            )
+        )
+        assertTrue(
+            OtpDetector.shouldUseNumberPad(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                hintText = "Enter Mobile Number"
+            )
+        )
+        assertTrue(
+            OtpDetector.shouldUseNumberPad(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                hintText = "Enter 6-digit OTP"
+            )
+        )
+
+        // Normal text, text passwords, and multiline inputs switch back to Standard Text Mode
+        assertFalse(OtpDetector.shouldUseNumberPad(OtpDetector.TYPE_CLASS_TEXT))
+        assertFalse(
+            OtpDetector.shouldUseNumberPad(
+                inputType = OtpDetector.TYPE_CLASS_TEXT or OtpDetector.TYPE_TEXT_VARIATION_PASSWORD,
+                hintText = "Password"
+            )
+        )
+        assertFalse(
+            OtpDetector.shouldUseNumberPad(
+                inputType = OtpDetector.TYPE_CLASS_TEXT or OtpDetector.TYPE_TEXT_FLAG_MULTI_LINE,
+                hintText = "Verification notes"
+            )
+        )
+        assertFalse(
+            OtpDetector.shouldUseNumberPad(
+                inputType = OtpDetector.TYPE_CLASS_TEXT,
+                hintText = "Search or type URL"
+            )
+        )
+    }
 }

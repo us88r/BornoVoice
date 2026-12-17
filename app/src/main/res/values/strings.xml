@@ -3,6 +3,7 @@
 
     <!-- System Services -->
     <string name="ime_service_name">BornoVoice Keyboard</string>
+    <string name="notification_listener_service_name">BornoVoice OTP Notification Reader</string>
     <string name="ime_subtype_bangla">বাংলা টাইপ</string>
     <string name="ime_subtype_english_translate">English Voice</string>
 

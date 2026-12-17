@@ -52,6 +52,9 @@ object KeyboardLayoutProvider {
         if (layer == KeyboardLayer.SYMBOLS_1) {
             return buildCalculatorNumericRows(language)
         }
+        if (layer == KeyboardLayer.NUMBER_PAD) {
+            return buildNumberPadRows(language)
+        }
 
         val rows = mutableListOf<List<KeySpec>>()
 
@@ -64,7 +67,7 @@ object KeyboardLayoutProvider {
             KeyboardLayer.NORMAL -> buildLanguageRows(language, shifted = false, showSymbolHints = showSymbolHints)
             KeyboardLayer.SHIFT, KeyboardLayer.CAPS_LOCK ->
                 buildLanguageRows(language, shifted = true, showSymbolHints = showSymbolHints)
-            KeyboardLayer.SYMBOLS_1 -> emptyList()
+            KeyboardLayer.NUMBER_PAD, KeyboardLayer.SYMBOLS_1 -> emptyList()
         }
         rows.addAll(bodyRows)
         rows.add(
@@ -364,6 +367,45 @@ object KeyboardLayoutProvider {
                 KeySpec(label = "0", action = KeyAction.Text("0", listOf("+", "⁰", period, ",")), weight = 1.25f),
                 KeySpec(label = "=", action = KeyAction.Text("=", listOf("≠", "≈", "≤", "≥", period, ",")), weight = 1.25f, isFunctional = true),
                 KeySpec(label = "↵", action = KeyAction.Enter, weight = 1.1f, isFunctional = true, isPrimaryAction = true)
+            )
+        )
+    }
+
+    /**
+     * Dedicated 0-9 Number Pad layout automatically activated for numeric, phone, PIN, and OTP inputs.
+     * Aligns 1-9 and 0 vertically with quick punctuation/phone symbols, ABC toggle, Backspace, and Smart Enter.
+     */
+    private fun buildNumberPadRows(language: KeyboardLanguageId): List<List<KeySpec>> {
+        val abcLabel = if (language == KeyboardLanguageId.BN_PROBHAT) "কখগ" else "ABC"
+        return listOf(
+            // Row 1: 1 | 2 | 3 | -
+            listOf(
+                KeySpec(label = "1", action = KeyAction.Text("1", listOf("¹", "½", "⅓", "¼")), weight = 1.25f),
+                KeySpec(label = "2", action = KeyAction.Text("2", listOf("²", "⅔")), weight = 1.25f),
+                KeySpec(label = "3", action = KeyAction.Text("3", listOf("³", "¾")), weight = 1.25f),
+                KeySpec(label = "-", subLabel = "+", action = KeyAction.Text("-", listOf("+", "_", "/", "–")), weight = 1.05f, isFunctional = true)
+            ),
+            // Row 2: 4 | 5 | 6 | Space
+            listOf(
+                KeySpec(label = "4", action = KeyAction.Text("4", listOf("⁴")), weight = 1.25f),
+                KeySpec(label = "5", action = KeyAction.Text("5", listOf("⁵")), weight = 1.25f),
+                KeySpec(label = "6", action = KeyAction.Text("6", listOf("⁶")), weight = 1.25f),
+                KeySpec(label = "␣", action = KeyAction.Space, weight = 1.05f, isFunctional = true)
+            ),
+            // Row 3: 7 | 8 | 9 | Backspace
+            listOf(
+                KeySpec(label = "7", action = KeyAction.Text("7", listOf("⁷")), weight = 1.25f),
+                KeySpec(label = "8", action = KeyAction.Text("8", listOf("⁸")), weight = 1.25f),
+                KeySpec(label = "9", action = KeyAction.Text("9", listOf("⁹")), weight = 1.25f),
+                KeySpec(label = "⌫", action = KeyAction.Backspace, weight = 1.05f, isFunctional = true)
+            ),
+            // Row 4: ABC | *# | 0 | . | Enter
+            listOf(
+                KeySpec(label = abcLabel, action = KeyAction.ToggleSymbols, weight = 0.68f, isFunctional = true),
+                KeySpec(label = "*#", action = KeyAction.ToggleSymbolsAlt, weight = 0.57f, isFunctional = true),
+                KeySpec(label = "0", subLabel = "+", action = KeyAction.Text("0", listOf("+", "*", "#", "⁰")), weight = 1.25f),
+                KeySpec(label = ".", subLabel = ",", action = KeyAction.Text(".", listOf(",", "*", "#", "(", ")", "/")), weight = 1.25f, isFunctional = true),
+                KeySpec(label = "↵", action = KeyAction.Enter, weight = 1.05f, isFunctional = true, isPrimaryAction = true)
             )
         )
     }

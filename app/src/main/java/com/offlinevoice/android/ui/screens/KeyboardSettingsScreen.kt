@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
@@ -57,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.offlinevoice.android.ui.SettingsSection
 import com.offlinevoice.android.ui.components.KeypressSoundPickerDialog
+import com.offlinevoice.android.util.SystemIntegrationStatus
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
 import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardSettings
@@ -77,9 +79,18 @@ fun KeyboardSettingsMenuScreen(
     keyboardSettings: KeyboardSettings,
     clipboardCount: Int,
     customDictionaryCount: Int,
+    systemStatus: SystemIntegrationStatus,
     onOpenSection: (SettingsSection) -> Unit
 ) {
     val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
+    val grantedPermissionsCount = listOf(
+        systemStatus.hasAllSmsOtpPermissions,
+        systemStatus.isNotificationListenerEnabled,
+        systemStatus.isImeEnabled,
+        systemStatus.isImeDefault,
+        systemStatus.hasMicPermission,
+        systemStatus.isIgnoringBatteryOptimizations
+    ).count { it }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -163,6 +174,17 @@ fun KeyboardSettingsMenuScreen(
                         subtitle = "$customDictionaryCount learned word(s) · Edit, delete & JSON backup",
                         tag = "kb_menu_suggestions",
                         onClick = { onOpenSection(SettingsSection.SUGGESTIONS) }
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    SettingsMenuRow(
+                        icon = Icons.Filled.Security,
+                        title = "Permissions",
+                        subtitle = "$grantedPermissionsCount/6 active · SMS OTP, Notification Access, IME & Mic",
+                        tag = "kb_menu_permissions",
+                        onClick = { onOpenSection(SettingsSection.PERMISSIONS) }
                     )
                 }
             }

@@ -42,12 +42,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.core.app.ActivityCompat
 import com.example.ui.theme.BornoVoiceTheme
 import com.offlinevoice.android.ui.SettingsSection
 import com.offlinevoice.android.ui.VoiceWorkspaceViewModel
 import com.offlinevoice.android.ui.WorkspaceTab
 import com.offlinevoice.android.ui.screens.ClipboardManagerScreen
 import com.offlinevoice.android.ui.screens.KeyboardLanguagesScreen
+import com.offlinevoice.android.ui.screens.KeyboardPermissionsScreen
 import com.offlinevoice.android.ui.screens.KeyboardPreferencesScreen
 import com.offlinevoice.android.ui.screens.KeyboardSettingsMenuScreen
 import com.offlinevoice.android.ui.screens.SuggestionsManagerScreen
@@ -122,6 +124,30 @@ private fun BornoVoiceRoot(
             }
         } else {
             pendingVoiceMode = null
+            val activity = context as? android.app.Activity
+            val canShowRationale = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECORD_AUDIO)
+            } ?: true
+            if (!canShowRationale && uiState.settingsSection == SettingsSection.PERMISSIONS) {
+                SystemStatusChecker.openAppDetailsSettings(context)
+            }
+        }
+    }
+
+    val smsPermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        viewModel.refreshSystemStatus()
+        val allGranted = result.values.isNotEmpty() && result.values.all { it }
+        if (!allGranted) {
+            val activity = context as? android.app.Activity
+            val canAskSms = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECEIVE_SMS) ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.READ_SMS)
+            } ?: true
+            if (!canAskSms) {
+                SystemStatusChecker.openAppDetailsSettings(context)
+            }
         }
     }
 
@@ -254,6 +280,7 @@ private fun BornoVoiceRoot(
                                 keyboardSettings = uiState.keyboardSettings,
                                 clipboardCount = uiState.clipboardItems.size,
                                 customDictionaryCount = uiState.customDictionaryCount,
+                                systemStatus = uiState.systemStatus,
                                 onOpenSection = viewModel::openSettingsSection
                             )
                         }
@@ -361,6 +388,49 @@ private fun BornoVoiceRoot(
                                     importSuggestionsJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
                                 onNavigateBack = viewModel::navigateBackFromSettingsSection
+                            )
+                        }
+
+                        SettingsSection.PERMISSIONS -> {
+                            KeyboardPermissionsScreen(
+                                systemStatus = uiState.systemStatus,
+                                onRequestSmsPermissions = {
+                                    if (SystemStatusChecker.hasReceiveSmsPermission(context) &&
+                                        SystemStatusChecker.hasReadSmsPermission(context)
+                                    ) {
+                                        SystemStatusChecker.openAppDetailsSettings(context)
+                                    } else {
+                                        smsPermissionsLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.RECEIVE_SMS,
+                                                Manifest.permission.READ_SMS
+                                            )
+                                        )
+                                    }
+                                },
+                                onOpenNotificationListenerSettings = {
+                                    SystemStatusChecker.openNotificationListenerSettings(context)
+                                },
+                                onOpenImeSettings = {
+                                    SystemStatusChecker.openInputMethodSettings(context)
+                                },
+                                onSwitchDefaultIme = {
+                                    SystemStatusChecker.showInputMethodPicker(context)
+                                },
+                                onRequestMicPermission = {
+                                    if (SystemStatusChecker.hasMicPermission(context)) {
+                                        SystemStatusChecker.openAppDetailsSettings(context)
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                onOpenBatteryOptimizationSettings = {
+                                    SystemStatusChecker.openBatteryOptimizationSettings(context)
+                                },
+                                onOpenAppInfoSettings = {
+                                    SystemStatusChecker.openAppDetailsSettings(context)
+                                },
+                                onBack = viewModel::navigateBackFromSettingsSection
                             )
                         }
                     }

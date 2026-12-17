@@ -44,6 +44,7 @@ enum class KeyboardLayer {
     NORMAL,
     SHIFT,
     CAPS_LOCK,
+    NUMBER_PAD,
     SYMBOLS_1,
     SYMBOLS_2
 }
