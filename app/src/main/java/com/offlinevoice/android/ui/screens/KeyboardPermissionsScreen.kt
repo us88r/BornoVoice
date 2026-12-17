@@ -3,6 +3,7 @@ package com.offlinevoice.android.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -63,14 +65,15 @@ private data class PermissionItemSpec(
 )
 
 /**
- * Dedicated Permissions Manager sub-screen inside Keyboard Settings.
- * Displays live real-time status badges (updated automatically on `ON_RESUME`) and direct
- * request / system-settings buttons for all permissions needed by the keyboard and OTP Auto-Fill.
+ * Dedicated Permission Manager sub-screen inside Keyboard Settings.
+ * Displays live Granted / Not Granted badges (updated automatically on `ON_RESUME`) and opens
+ * the exact Android permission prompt or system settings screen when clicked.
  */
 @Composable
 fun KeyboardPermissionsScreen(
     systemStatus: SystemIntegrationStatus,
     onRequestSmsPermissions: () -> Unit,
+    onRequestStoragePermission: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
     onOpenImeSettings: () -> Unit,
     onSwitchDefaultIme: () -> Unit,
@@ -88,15 +91,27 @@ fun KeyboardPermissionsScreen(
             description = "Detects incoming OTP verification texts instantly and reads recent SMS codes when you focus any OTP box.",
             icon = Icons.Filled.Sms,
             isGranted = systemStatus.hasAllSmsOtpPermissions,
-            grantedLabel = "Granted / Active",
+            grantedLabel = "Granted",
             pendingLabel = if (systemStatus.hasReceiveSmsPermission || systemStatus.hasReadSmsPermission) {
-                "Partially Granted"
+                "Not Granted (Partial)"
             } else {
-                "Not Granted / Pending"
+                "Not Granted"
             },
             actionLabel = "Grant SMS",
             manageLabel = "Settings",
             onAction = onRequestSmsPermissions
+        ),
+        PermissionItemSpec(
+            id = "storage_backup",
+            title = "Storage Access (/storage/emulated/0/BornoVoice)",
+            description = "Saves suggestion.json and clipboard.json directly in /storage/emulated/0/BornoVoice/ so your backups are visible in any file manager.",
+            icon = Icons.Filled.FolderOpen,
+            isGranted = systemStatus.hasStorageAccessPermission,
+            grantedLabel = "Granted",
+            pendingLabel = "Not Granted",
+            actionLabel = "Allow Storage",
+            manageLabel = "Settings",
+            onAction = onRequestStoragePermission
         ),
         PermissionItemSpec(
             id = "notification_listener",
@@ -104,8 +119,8 @@ fun KeyboardPermissionsScreen(
             description = "Catches OTP codes from incoming SMS, WhatsApp, banking, and 2FA push notifications in real time.",
             icon = Icons.Filled.NotificationsActive,
             isGranted = systemStatus.isNotificationListenerEnabled,
-            grantedLabel = "Granted / Active",
-            pendingLabel = "Not Granted / Pending",
+            grantedLabel = "Granted",
+            pendingLabel = "Not Granted",
             actionLabel = "Enable Access",
             manageLabel = "Manage",
             onAction = onOpenNotificationListenerSettings
@@ -116,8 +131,8 @@ fun KeyboardPermissionsScreen(
             description = "Allows Android to run BornoVoice Keyboard across apps, browsers, and OTP forms.",
             icon = Icons.Filled.Keyboard,
             isGranted = systemStatus.isImeEnabled,
-            grantedLabel = "Granted / Active",
-            pendingLabel = "Not Granted / Pending",
+            grantedLabel = "Granted",
+            pendingLabel = "Not Granted",
             actionLabel = "Enable IME",
             manageLabel = "IME Settings",
             onAction = onOpenImeSettings
@@ -128,8 +143,8 @@ fun KeyboardPermissionsScreen(
             description = "Sets BornoVoice as the active keyboard so Number Pad mode and OTP Auto-Fill trigger automatically.",
             icon = Icons.Filled.Security,
             isGranted = systemStatus.isImeDefault,
-            grantedLabel = "Granted / Active",
-            pendingLabel = "Not Granted / Pending",
+            grantedLabel = "Granted",
+            pendingLabel = "Not Granted",
             actionLabel = "Select Default",
             manageLabel = "Switch",
             onAction = onSwitchDefaultIme
@@ -140,8 +155,8 @@ fun KeyboardPermissionsScreen(
             description = "Required for Auto-Detect Voice Typing from the keyboard top bar and Voice Test Pad.",
             icon = Icons.Filled.Mic,
             isGranted = systemStatus.hasMicPermission,
-            grantedLabel = "Granted / Active",
-            pendingLabel = "Not Granted / Pending",
+            grantedLabel = "Granted",
+            pendingLabel = "Not Granted",
             actionLabel = "Grant Mic",
             manageLabel = "Settings",
             onAction = onRequestMicPermission
@@ -149,11 +164,11 @@ fun KeyboardPermissionsScreen(
         PermissionItemSpec(
             id = "battery",
             title = "Unrestricted Background Activity",
-            description = "Prevents Android battery savers from pausing OTP notification and SMS auto-fill listeners.",
+            description = "Prevents Android battery savers from pausing OTP notification, SMS listeners, and 5-minute JSON auto-backups.",
             icon = Icons.Filled.BatteryChargingFull,
             isGranted = systemStatus.isIgnoringBatteryOptimizations,
-            grantedLabel = "Granted / Active",
-            pendingLabel = "Not Granted / Pending",
+            grantedLabel = "Granted",
+            pendingLabel = "Not Granted",
             actionLabel = "Allow Always",
             manageLabel = "Battery",
             onAction = onOpenBatteryOptimizationSettings
@@ -176,8 +191,8 @@ fun KeyboardPermissionsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SubScreenHeader(
-                title = "Permissions",
-                subtitle = "$grantedCount of ${items.size} active · Live status updates on return from Settings",
+                title = "Permission Manager",
+                subtitle = "$grantedCount of ${items.size} Granted · Tap any missing permission to grant",
                 onBack = onBack
             )
 
@@ -205,13 +220,13 @@ fun KeyboardPermissionsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = if (systemStatus.isOtpAutoFillReady) {
+                        imageVector = if (systemStatus.isOtpAutoFillReady && systemStatus.hasStorageAccessPermission) {
                             Icons.Filled.CheckCircle
                         } else {
                             Icons.Filled.Warning
                         },
                         contentDescription = null,
-                        tint = if (systemStatus.isOtpAutoFillReady) {
+                        tint = if (systemStatus.isOtpAutoFillReady && systemStatus.hasStorageAccessPermission) {
                             Color(0xFF16A34A)
                         } else {
                             Color(0xFFDC2626)
@@ -220,21 +235,19 @@ fun KeyboardPermissionsScreen(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (systemStatus.isOtpAutoFillReady) {
-                                "OTP Auto-Fill Ready"
+                            text = if (allReady) {
+                                "All Keyboard, OTP & Storage Permissions Granted"
+                            } else if (systemStatus.isOtpAutoFillReady) {
+                                "OTP Auto-Fill Active (${grantedCount}/${items.size} Permissions Granted)"
                             } else {
-                                "OTP Auto-Fill Setup Incomplete"
+                                "Action Required (${grantedCount}/${items.size} Permissions Granted)"
                             },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (systemStatus.isOtpAutoFillReady) {
-                                "Incoming OTP codes from SMS and notifications will fill automatically into OTP fields."
-                            } else {
-                                "Grant SMS permissions or Notification Listener access below for reliable automatic OTP filling."
-                            },
+                            text = "Tap any row or button to open Android settings directly. Status updates live when you return.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -262,7 +275,6 @@ fun KeyboardPermissionsScreen(
                 }
             }
 
-            // Helpful shortcut to App Info (especially useful on Android 13+ "Restricted settings")
             OutlinedButton(
                 onClick = onOpenAppInfoSettings,
                 shape = MaterialTheme.shapes.medium,
@@ -300,6 +312,7 @@ private fun PermissionManagerRow(spec: PermissionItemSpec) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = spec.onAction)
             .padding(16.dp)
             .testTag("perm_row_${spec.id}"),
         verticalArrangement = Arrangement.spacedBy(10.dp)

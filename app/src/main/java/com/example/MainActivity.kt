@@ -151,6 +151,16 @@ private fun BornoVoiceRoot(
         }
     }
 
+    val storagePermissionsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        viewModel.refreshSystemStatus()
+        val allGranted = result.values.isNotEmpty() && result.values.all { it }
+        if (!allGranted) {
+            SystemStatusChecker.openStoragePermissionSettings(context)
+        }
+    }
+
     // Zero-permission Android Photo Picker for custom keyboard background photo
     val backgroundPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -404,6 +414,20 @@ private fun BornoVoiceRoot(
                                             arrayOf(
                                                 Manifest.permission.RECEIVE_SMS,
                                                 Manifest.permission.READ_SMS
+                                            )
+                                        )
+                                    }
+                                },
+                                onRequestStoragePermission = {
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ||
+                                        SystemStatusChecker.hasStorageAccess(context)
+                                    ) {
+                                        SystemStatusChecker.openStoragePermissionSettings(context)
+                                    } else {
+                                        storagePermissionsLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.READ_EXTERNAL_STORAGE,
+                                                Manifest.permission.WRITE_EXTERNAL_STORAGE
                                             )
                                         )
                                     }

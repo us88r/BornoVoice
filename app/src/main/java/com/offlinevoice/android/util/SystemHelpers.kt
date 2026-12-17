@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.autofill.AutofillManager
@@ -33,6 +34,7 @@ data class SystemIntegrationStatus(
     val isImeDefault: Boolean,
     val hasReceiveSmsPermission: Boolean = false,
     val hasReadSmsPermission: Boolean = false,
+    val hasStorageAccessPermission: Boolean = false,
     val isNotificationListenerEnabled: Boolean = false,
     val isIgnoringBatteryOptimizations: Boolean = false,
     val hasSystemAutofillEnabled: Boolean = true
@@ -53,6 +55,7 @@ object SystemStatusChecker {
             isImeDefault = isVoiceKeyboardSelected(context),
             hasReceiveSmsPermission = hasReceiveSmsPermission(context),
             hasReadSmsPermission = hasReadSmsPermission(context),
+            hasStorageAccessPermission = hasStorageAccess(context),
             isNotificationListenerEnabled = isNotificationListenerEnabled(context),
             isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
             hasSystemAutofillEnabled = hasSystemAutofillEnabled(context)
@@ -72,6 +75,17 @@ object SystemStatusChecker {
     fun hasReadSmsPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
             PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasStorageAccess(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
     }
 
     fun isNotificationListenerEnabled(context: Context): Boolean {
@@ -138,6 +152,19 @@ object SystemStatusChecker {
         }
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.showInputMethodPicker()
+    }
+
+    fun openStoragePermissionSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            if (startSafely(context, appIntent)) return
+            val generalIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+            if (startSafely(context, generalIntent)) return
+        }
+        openAppDetailsSettings(context)
     }
 
     fun openNotificationListenerSettings(context: Context) {

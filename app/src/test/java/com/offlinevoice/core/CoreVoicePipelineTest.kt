@@ -1,5 +1,6 @@
 package com.offlinevoice.core
 
+import com.offlinevoice.android.data.BornoVoiceDataBackupManager
 import com.offlinevoice.core.keyboard.BornoVoiceBackupPayload
 import com.offlinevoice.core.keyboard.ClipboardBackupData
 import com.offlinevoice.core.keyboard.ClipboardItem
@@ -729,5 +730,51 @@ class CoreVoicePipelineTest {
                 hintText = "Search or type URL"
             )
         )
+    }
+
+    @Test
+    fun multiBoxDigitExtractionAndBackupPathsSupportOtpAadhaarAndLocalStorage() {
+        // Multi-box OTPs (4, 6, 8 digits), grouped Aadhaar (12 digits), and Indic numerals
+        assertEquals("482916", OtpDetector.extractMultiBoxDigits("482916"))
+        assertEquals("123456789012", OtpDetector.extractMultiBoxDigits("1234 5678 9012"))
+        assertEquals("123456789012", OtpDetector.extractMultiBoxDigits("1234-5678-9012"))
+        assertEquals("482916", OtpDetector.extractMultiBoxDigits("482 916"))
+        assertEquals("558291", OtpDetector.extractMultiBoxDigits("৫৫৮২৯১"))
+        assertEquals("482916", OtpDetector.extractMultiBoxDigits("G-482916"))
+        assertEquals(
+            "739104",
+            OtpDetector.extractMultiBoxDigits(
+                "Your OTP is 739104 valid for 5 mins",
+                allowFullSentenceOtp = true
+            )
+        )
+        assertNull(
+            OtpDetector.extractMultiBoxDigits(
+                "Your OTP is 739104 valid for 5 mins",
+                allowFullSentenceOtp = false
+            )
+        )
+        assertNull(
+            OtpDetector.extractMultiBoxDigits(
+                "2025-12-17",
+                allowFullSentenceOtp = false
+            )
+        )
+        assertEquals(
+            "20251217",
+            OtpDetector.extractMultiBoxDigits(
+                "2025-12-17",
+                allowFullSentenceOtp = true
+            )
+        )
+        assertNull(OtpDetector.extractMultiBoxDigits("Hello world", allowFullSentenceOtp = true))
+
+        // Verify /storage/emulated/0/BornoVoice JSON backup path structure and 5-minute interval
+        assertEquals("BornoVoice", BornoVoiceDataBackupManager.ROOT_FOLDER_NAME)
+        assertEquals("Clipboard", BornoVoiceDataBackupManager.CLIPBOARD_SUBDIR)
+        assertEquals("Suggestion", BornoVoiceDataBackupManager.SUGGESTION_SUBDIR)
+        assertEquals("clipboard.json", BornoVoiceDataBackupManager.CLIPBOARD_FILE_NAME)
+        assertEquals("suggestion.json", BornoVoiceDataBackupManager.SUGGESTION_FILE_NAME)
+        assertEquals(300_000L, BornoVoiceDataBackupManager.AUTO_SAVE_INTERVAL_MS)
     }
 }

@@ -149,9 +149,15 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun refreshSystemStatus() {
         container.clipboardHistory.syncSystemClipboard()
+        val status = SystemStatusChecker.check(appContext)
+        if (status.hasStorageAccessPermission) {
+            container.dataBackupManager.syncToPublicStorageIfReady()
+        }
         _uiState.update { prev ->
             prev.copy(
-                systemStatus = SystemStatusChecker.check(appContext)
+                systemStatus = status,
+                clipboardFilePath = container.dataBackupManager.clipboardFilePath,
+                suggestionFilePath = container.dataBackupManager.suggestionFilePath
             )
         }
     }

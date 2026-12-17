@@ -129,6 +129,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var translateStatusMessage: String? = null
     private var translateDebounceJob: Job? = null
     private var voiceTranslationStatus: String? = null
+    private var sequentialFillJob: Job? = null
+    @Volatile
+    private var isSequentialFillActive: Boolean = false
 
     // View references
     private lateinit var rootLayout: LinearLayout
@@ -663,6 +666,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         updateSmartEnterSpec(attribute)
+        if (isSequentialFillActive) {
+            return
+        }
         if (isInputViewShown && ::keyboardCanvasView.isInitialized) {
             val container = BornoVoiceApplication.container(this)
             currentLayer = resolveInitialKeyboardLayer(attribute)
@@ -677,6 +683,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        val activeInfo = info ?: currentInputEditorInfo
+        if (isSequentialFillActive) {
+            updateSmartEnterSpec(activeInfo)
+            return
+        }
         val container = BornoVoiceApplication.container(this)
         container.clipboardHistory.syncSystemClipboard()
 
@@ -702,7 +713,6 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentTheme = KeyboardThemeCatalog.findById(currentSettings.selectedThemeId)
         renderActiveBodyPanel()
 
-        val activeInfo = info ?: currentInputEditorInfo
         currentLayer = resolveInitialKeyboardLayer(activeInfo)
         updateSmartEnterSpec(activeInfo)
         applyThemeStyling()
@@ -718,6 +728,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onFinishInputView(finishingInput: Boolean) {
         super.onFinishInputView(finishingInput)
+        sequentialFillJob?.cancel()
+        sequentialFillJob = null
+        isSequentialFillActive = false
         activeDetectedOtp = null
         if (::otpController.isInitialized) {
             otpController.onInputViewFinished()
@@ -733,6 +746,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onDestroy() {
         super.onDestroy()
+        sequentialFillJob?.cancel()
+        isSequentialFillActive = false
         if (::otpController.isInitialized) {
             otpController.onDestroy()
         }
@@ -776,22 +791,25 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun handleDetectedOtp(code: String, shouldAutoFill: Boolean) {
-        if (code.isBlank()) return
+        if (code.isBlank() || isSequentialFillActive) return
         val ic = currentInputConnection
         if (shouldAutoFill && ic != null) {
             val before = ic.getTextBeforeCursor(20, 0)?.toString().orEmpty()
             val after = ic.getTextAfterCursor(20, 0)?.toString().orEmpty()
             if (before.isEmpty() && after.isEmpty()) {
-                val committed = runCatching { ic.commitText(code, 1) }.getOrDefault(false)
-                if (committed) {
-                    otpController.markOtpConsumed(code)
-                    activeDetectedOtp = null
-                    feedbackHelper.triggerKeyFeedback(currentSettings)
+                otpController.markOtpConsumed(code)
+                activeDetectedOtp = null
+                refreshSuggestionsUI()
+                commitDigitsSequentially(code) { committedCount ->
+                    if (committedCount <= 0) {
+                        otpController.markAutoFillAttemptFailed(code)
+                        activeDetectedOtp = code
+                    } else {
+                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                    }
                     refreshSuggestionsUI()
-                    return
-                } else {
-                    otpController.markAutoFillAttemptFailed(code)
                 }
+                return
             }
         }
         activeDetectedOtp = code
@@ -799,17 +817,169 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun insertDetectedOtp(code: String) {
+        if (code.isBlank() || currentInputConnection == null) return
+        commitComposingIfNeeded()
+        otpController.markOtpConsumed(code)
+        activeDetectedOtp = null
+        refreshSuggestionsUI()
+        commitDigitsSequentially(code) { committedCount ->
+            if (committedCount <= 0) {
+                otpController.markAutoFillAttemptFailed(code)
+            } else {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+            }
+            refreshSuggestionsUI()
+        }
+    }
+
+    private fun isCurrentFieldNumericOrOtp(): Boolean {
+        if (currentLayer == KeyboardLayer.NUMBER_PAD) return true
+        val info = currentInputEditorInfo ?: return false
+        val autofillHints = if (::otpController.isInitialized) {
+            otpController.extractAutofillHints(info)
+        } else {
+            emptyList()
+        }
+        return OtpDetector.shouldUseNumberPad(
+            inputType = info.inputType,
+            autofillHints = autofillHints,
+            hintText = info.hintText?.toString(),
+            labelText = info.label?.toString(),
+            fieldName = info.fieldName?.toString()
+        )
+    }
+
+    private fun pasteFromClipboardPanel(rawText: String) {
         val ic = currentInputConnection ?: return
         commitComposingIfNeeded()
-        val committed = runCatching { ic.commitText(code, 1) }.getOrDefault(false)
-        if (committed) {
-            otpController.markOtpConsumed(code)
-            activeDetectedOtp = null
-            feedbackHelper.triggerKeyFeedback(currentSettings)
-            refreshSuggestionsUI()
+        val multiBoxDigits = OtpDetector.extractMultiBoxDigits(
+            text = rawText,
+            allowFullSentenceOtp = isCurrentFieldNumericOrOtp()
+        )
+        if (multiBoxDigits != null) {
+            if (multiBoxDigits == activeDetectedOtp) {
+                otpController.markOtpConsumed(multiBoxDigits)
+                activeDetectedOtp = null
+            }
+            commitDigitsSequentially(multiBoxDigits) { committedCount ->
+                if (committedCount > 0) {
+                    feedbackHelper.triggerKeyFeedback(currentSettings)
+                }
+            }
         } else {
-            otpController.markAutoFillAttemptFailed(code)
+            ic.commitText(rawText, 1)
+            feedbackHelper.triggerKeyFeedback(currentSettings)
         }
+    }
+
+    /**
+     * Inserts a digit/OTP/ID sequence one character at a time so both single-box fields AND
+     * multi-box grids (4/6-digit OTPs, 12-digit Aadhaar boxes, paste-blocked web forms)
+     * receive every character cleanly across all boxes.
+     */
+    private fun commitDigitsSequentially(
+        sequence: String,
+        onCompleted: (committedCount: Int) -> Unit = {}
+    ) {
+        if (sequence.isEmpty()) {
+            onCompleted(0)
+            return
+        }
+        sequentialFillJob?.cancel()
+        isSequentialFillActive = true
+        sequentialFillJob = serviceScope.launch {
+            var committedCount = 0
+            try {
+                for ((index, ch) in sequence.withIndex()) {
+                    var ic = currentInputConnection
+                    if (ic == null) {
+                        delay(35L)
+                        ic = currentInputConnection
+                    }
+                    if (ic == null) break
+
+                    val prevBefore = runCatching { ic.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
+                    val firstTryOk = commitSingleCharOrKeyEvent(ic, ch)
+                    if (index == sequence.lastIndex) {
+                        if (firstTryOk) committedCount++
+                        continue
+                    }
+
+                    delay(50L)
+
+                    val icAfter = currentInputConnection
+                    val nowBefore = runCatching { icAfter?.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
+
+                    val boxStayedFullWithoutAutoAdvance = icAfter === ic &&
+                        !prevBefore.isNullOrEmpty() &&
+                        nowBefore == prevBefore
+
+                    if (boxStayedFullWithoutAutoAdvance) {
+                        advanceFocusToNextInputBox(icAfter, nowBefore)
+                        var nextIc = currentInputConnection
+                        if (nextIc == null) {
+                            delay(30L)
+                            nextIc = currentInputConnection
+                        }
+                        if (nextIc != null && commitSingleCharOrKeyEvent(nextIc, ch)) {
+                            committedCount++
+                        }
+                        delay(40L)
+                    } else {
+                        if (firstTryOk) {
+                            committedCount++
+                        }
+                    }
+                }
+            } finally {
+                isSequentialFillActive = false
+                updateAutoShiftAfterEdit()
+                refreshSuggestionsUI()
+                onCompleted(committedCount)
+            }
+        }
+    }
+
+    private fun commitSingleCharOrKeyEvent(
+        ic: android.view.inputmethod.InputConnection,
+        ch: Char
+    ): Boolean {
+        val committed = runCatching { ic.commitText(ch.toString(), 1) }.getOrDefault(false)
+        if (committed) return true
+        val keyCode = keyCodeForChar(ch)
+        if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
+            sendDownUpKeyEvents(keyCode)
+            return true
+        }
+        return false
+    }
+
+    private suspend fun advanceFocusToNextInputBox(
+        currentIc: android.view.inputmethod.InputConnection?,
+        beforeText: String?
+    ) {
+        val actionPerformed = runCatching {
+            currentIc?.performEditorAction(EditorInfo.IME_ACTION_NEXT) ?: false
+        }.getOrDefault(false)
+        delay(45L)
+        val icAfterAction = currentInputConnection
+        val textAfterAction = runCatching {
+            icAfterAction?.getTextBeforeCursor(32, 0)?.toString()
+        }.getOrNull()
+        val focusAdvanced = icAfterAction !== currentIc ||
+            (!beforeText.isNullOrEmpty() && textAfterAction.isNullOrEmpty()) ||
+            (textAfterAction != null && textAfterAction != beforeText)
+        if (!actionPerformed || !focusAdvanced) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_TAB)
+            delay(45L)
+        }
+    }
+
+    private fun keyCodeForChar(ch: Char): Int = when (ch) {
+        in '0'..'9' -> KeyEvent.KEYCODE_0 + (ch - '0')
+        in 'a'..'z' -> KeyEvent.KEYCODE_A + (ch - 'a')
+        in 'A'..'Z' -> KeyEvent.KEYCODE_A + (ch - 'A')
+        else -> KeyEvent.KEYCODE_UNKNOWN
     }
 
     // -------------------------------------------------------------------------
@@ -1689,6 +1859,29 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val caseMode = resolveActiveSuggestionCaseMode(currentWord)
         val word = TextPredictionEngine.applyDynamicCase(rawWord, caseMode)
 
+        val multiBoxDigits = if (isCurrentFieldNumericOrOtp()) {
+            OtpDetector.extractMultiBoxDigits(word, allowFullSentenceOtp = false)
+        } else {
+            null
+        }
+        if (multiBoxDigits != null) {
+            composingBuffer.clear()
+            val deleteCount = when {
+                currentWord.isNotEmpty() -> currentWord.length
+                shadowCurrentWord.isNotEmpty() -> shadowCurrentWord.length
+                else -> 0
+            }
+            if (deleteCount > 0) {
+                ic.deleteSurroundingText(deleteCount, 0)
+            }
+            shadowPreviousWord = cleanTokenForBigram(word)
+            shadowCurrentWord.clear()
+            learnWord(rawWord)
+            BornoVoiceApplication.container(this).dataBackupManager.triggerSuggestionSaveAsync()
+            commitDigitsSequentially(multiBoxDigits)
+            return
+        }
+
         if (composingBuffer.isNotEmpty()) {
             composingBuffer.clear()
             ic.commitText("$word ", 1)
@@ -1726,6 +1919,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (!::suggestionStripScroll.isInitialized) return
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
         val detectedOtp = activeDetectedOtp
+        val container = BornoVoiceApplication.container(this)
+        val numericOrOtpContext = isCurrentFieldNumericOrOtp()
+        val clipPasteDigits = if (numericOrOtpContext) {
+            container.clipboardHistory.items.value.firstOrNull()?.text?.let { rawClip ->
+                OtpDetector.extractMultiBoxDigits(rawClip, allowFullSentenceOtp = true)
+            }?.takeIf { it != detectedOtp }
+        } else {
+            null
+        }
         // Universal compatibility: never hide suggestions based on EditorInfo.inputType
         val shouldShow = !voiceBusy &&
             !isTranslateModeActive &&
@@ -1734,7 +1936,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 composingBuffer.isNotEmpty() ||
                 actionSuggestionWord != null ||
                 editingSuggestionOriginal != null ||
-                detectedOtp != null)
+                detectedOtp != null ||
+                clipPasteDigits != null)
 
         if (!shouldShow) {
             suggestionStripScroll.visibility = View.GONE
@@ -1755,12 +1958,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return
         }
 
-        // Mode C: Standard Real-time Suggestion Chips + Smart OTP Auto-Fill Chip
+        // Mode C: Standard Real-time Suggestion Chips + Smart OTP / Multi-Box Clipboard Chips
         val (currentWord, previousWord) = extractWordContextBeforeCursor()
-        val container = BornoVoiceApplication.container(this)
         val dictStore = container.userDictionary
         val savedSnippets = container.clipboardHistory.items.value.map { it.text }
         val activeCaseMode = resolveActiveSuggestionCaseMode(currentWord)
+        val actionChipCount = (if (detectedOtp != null) 1 else 0) + (if (clipPasteDigits != null) 1 else 0)
         val candidates = TextPredictionEngine.predict(
             currentWord = currentWord,
             previousWord = previousWord,
@@ -1769,10 +1972,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             blockedWords = dictStore.deletedWords.value,
             savedSnippets = savedSnippets,
             caseMode = activeCaseMode,
-            maxResults = if (detectedOtp != null) 3 else 4
+            maxResults = (4 - actionChipCount).coerceAtLeast(2)
         )
 
-        if (candidates.isEmpty() && detectedOtp == null) {
+        if (candidates.isEmpty() && detectedOtp == null && clipPasteDigits == null) {
             suggestionStripScroll.visibility = View.GONE
             return
         }
@@ -1802,6 +2005,35 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 setOnClickListener { insertDetectedOtp(detectedOtp) }
             }
             suggestionStripRow.addView(otpChip)
+        }
+        if (clipPasteDigits != null) {
+            val pasteBg = if (detectedOtp == null) currentTheme.accent.toInt() else currentTheme.functionalKeyBg.toInt()
+            val pasteFg = if (detectedOtp == null) contrastText(pasteBg) else currentTheme.keyText.toInt()
+            val clipChip = TextView(this).apply {
+                text = "Paste: $clipPasteDigits"
+                contentDescription = "Paste $clipPasteDigits"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(pasteFg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                background = rounded(
+                    fill = pasteBg,
+                    radiusDp = 8f,
+                    stroke = if (detectedOtp == null) null else currentTheme.accent.toInt()
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(4)
+                }
+                setOnClickListener { pasteFromClipboardPanel(clipPasteDigits) }
+            }
+            suggestionStripRow.addView(clipChip)
         }
         candidates.forEachIndexed { index, cand ->
             val isHighlighted = detectedOtp == null && index == 0 &&
@@ -2556,8 +2788,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     theme = currentTheme,
                     items = container.clipboardHistory.items.value,
                     onPaste = { item ->
-                        currentInputConnection?.commitText(item.text, 1)
-                        feedbackHelper.triggerKeyFeedback(currentSettings)
+                        pasteFromClipboardPanel(item.text)
                     },
                     onTogglePin = { item ->
                         container.clipboardHistory.togglePin(item.id)

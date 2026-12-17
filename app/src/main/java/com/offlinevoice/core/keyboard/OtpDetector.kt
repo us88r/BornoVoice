@@ -344,6 +344,57 @@ object OtpDetector {
         return year in 1990..2035
     }
 
+    /**
+     * Extracts a pure digit sequence (4..16 digits) suitable for sequential multi-box or single-box
+     * entry (e.g., 4/6-digit OTPs, PINs, 10-digit phone numbers, and 12-digit Aadhaar/ID grids).
+     *
+     * Handles bare numbers ("482916", "123456789012"), grouped numbers ("1234 5678 9012",
+     * "1234-5678-9012", "482 916"), prefixed OTPs ("G-482916"), and optionally full OTP SMS strings
+     * when [allowFullSentenceOtp] is true.
+     */
+    fun extractMultiBoxDigits(text: String, allowFullSentenceOtp: Boolean = true): String? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.length > 600) return null
+
+        val normalized = normalizeIndicDigits(trimmed)
+
+        if (normalized.length in 4..16 && normalized.all { it in '0'..'9' }) {
+            return normalized
+        }
+
+        val barePrefixed = BARE_OTP_CLIPBOARD_REGEX.matchEntire(normalized)
+        if (barePrefixed != null) {
+            return barePrefixed.groupValues[1]
+        }
+
+        val onlyDigitsAndSeparators = normalized.all {
+            it in '0'..'9' || it == ' ' || it == '-' || it == '\u00A0'
+        }
+        if (onlyDigitsAndSeparators) {
+            val groups = normalized.split(' ', '-', '\u00A0').filter { it.isNotEmpty() }
+            if (groups.isNotEmpty() && groups.all { group -> group.all { it in '0'..'9' } }) {
+                val joined = groups.joinToString("")
+                if (joined.length in 4..16) {
+                    val isHyphenDate = normalized.contains('-') && (
+                        groups.map { it.length } == listOf(4, 2, 2) ||
+                            groups.map { it.length } == listOf(2, 2, 4)
+                        )
+                    if (allowFullSentenceOtp || !isHyphenDate) {
+                        return joined
+                    }
+                }
+            }
+        }
+
+        if (allowFullSentenceOtp) {
+            val otp = extractOtpCode(normalized, requireContextKeyword = true)
+            if (!otp.isNullOrEmpty() && otp.all { it in '0'..'9' || it.isLetter() }) {
+                return otp
+            }
+        }
+        return null
+    }
+
     private fun normalizeIndicDigits(text: String): String {
         val sb = StringBuilder(text.length)
         for (ch in text) {
@@ -356,3 +407,4 @@ object OtpDetector {
         return sb.toString()
     }
 }
+

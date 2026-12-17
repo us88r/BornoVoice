@@ -55,7 +55,7 @@ import java.util.Locale
 /**
  * Dedicated Suggestions & Learned Dictionary screen:
  * - Manage learned typing words (add, edit, permanently delete)
- * - Save & Restore JSON directly from `BornoVoice/Suggestion/suggestions_data.json`
+ * - Save & Restore JSON directly from `BornoVoice/Suggestion/suggestion.json`
  * - Shows 5-minute automatic background backup status
  */
 @Composable

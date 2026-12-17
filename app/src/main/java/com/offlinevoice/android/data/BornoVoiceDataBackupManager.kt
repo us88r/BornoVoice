@@ -1,8 +1,13 @@
 package com.offlinevoice.android.data
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.offlinevoice.core.keyboard.ClipboardBackupData
 import com.offlinevoice.core.keyboard.DataFolderBackupCodecs
 import com.offlinevoice.core.keyboard.SuggestionsBackupData
@@ -27,11 +32,12 @@ data class FolderBackupResult(
 
 /**
  * Dedicated local folder backup & auto-save manager for BornoVoice:
- * - `BornoVoice/Clipboard/clipboard_data.json`
- * - `BornoVoice/Suggestion/suggestions_data.json`
+ * - Primary user-visible storage: `/storage/emulated/0/BornoVoice/`
+ *   - `Clipboard/clipboard.json`
+ *   - `Suggestion/suggestion.json`
  *
- * Uses app-specific external storage (`getExternalFilesDir(null)`) with automatic fallback
- * to internal storage (`filesDir`), requiring zero storage permissions on Android 10–15+.
+ * Uses `MANAGE_EXTERNAL_STORAGE` (Android 11+) or legacy `WRITE_EXTERNAL_STORAGE` (Android <= 10)
+ * when granted, with automatic safe fallback to app-specific storage if storage permission is pending.
  * Automatically saves both JSON files in the background every 5 minutes.
  */
 class BornoVoiceDataBackupManager(
@@ -45,22 +51,63 @@ class BornoVoiceDataBackupManager(
         const val ROOT_FOLDER_NAME = "BornoVoice"
         const val CLIPBOARD_SUBDIR = "Clipboard"
         const val SUGGESTION_SUBDIR = "Suggestion"
-        const val CLIPBOARD_FILE_NAME = "clipboard_data.json"
-        const val SUGGESTION_FILE_NAME = "suggestions_data.json"
+        const val CLIPBOARD_FILE_NAME = "clipboard.json"
+        const val SUGGESTION_FILE_NAME = "suggestion.json"
+        private const val LEGACY_CLIPBOARD_FILE_NAME = "clipboard_data.json"
+        private const val LEGACY_SUGGESTION_FILE_NAME = "suggestions_data.json"
     }
 
     private val appContext = context.applicationContext
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var autoSaveJob: Job? = null
 
-    private val rootBaseDir: File
-        get() = (appContext.getExternalFilesDir(null) ?: appContext.filesDir)
+    private fun publicBornoVoiceRoot(): File {
+        val ext = runCatching { Environment.getExternalStorageDirectory() }.getOrNull()
+        val base = if (ext != null && ext.path.isNotBlank()) ext else File("/storage/emulated/0")
+        return File(base, ROOT_FOLDER_NAME)
+    }
+
+    private fun appFallbackBornoVoiceRoot(): File {
+        val base = appContext.getExternalFilesDir(null) ?: appContext.filesDir
+        return File(base, ROOT_FOLDER_NAME)
+    }
+
+    fun hasPublicStoragePermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
+        } else {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(appContext, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun resolveActiveBornoVoiceRoot(): File {
+        if (hasPublicStoragePermission()) {
+            val publicRoot = publicBornoVoiceRoot()
+            val canPrepare = runCatching {
+                val clipDir = File(publicRoot, CLIPBOARD_SUBDIR)
+                val sugDir = File(publicRoot, SUGGESTION_SUBDIR)
+                (clipDir.exists() || clipDir.mkdirs()) &&
+                    (sugDir.exists() || sugDir.mkdirs()) &&
+                    publicRoot.canWrite()
+            }.getOrDefault(false)
+            if (canPrepare) {
+                return publicRoot
+            }
+        }
+        return appFallbackBornoVoiceRoot()
+    }
+
+    val isUsingPublicStorage: Boolean
+        get() = resolveActiveBornoVoiceRoot().absolutePath == publicBornoVoiceRoot().absolutePath
 
     val clipboardDir: File
-        get() = File(File(rootBaseDir, ROOT_FOLDER_NAME), CLIPBOARD_SUBDIR).apply { mkdirs() }
+        get() = File(resolveActiveBornoVoiceRoot(), CLIPBOARD_SUBDIR).apply { runCatching { mkdirs() } }
 
     val suggestionDir: File
-        get() = File(File(rootBaseDir, ROOT_FOLDER_NAME), SUGGESTION_SUBDIR).apply { mkdirs() }
+        get() = File(resolveActiveBornoVoiceRoot(), SUGGESTION_SUBDIR).apply { runCatching { mkdirs() } }
 
     val clipboardFile: File
         get() = File(clipboardDir, CLIPBOARD_FILE_NAME)
@@ -78,20 +125,38 @@ class BornoVoiceDataBackupManager(
     val lastAutoSaveMs: StateFlow<Long?> = _lastAutoSaveMs.asStateFlow()
 
     init {
-        // Ensure both dedicated folders exist immediately
-        clipboardDir.mkdirs()
-        suggestionDir.mkdirs()
+        runCatching {
+            clipboardDir.mkdirs()
+            suggestionDir.mkdirs()
+        }
         bootstrapFromFoldersIfEmpty()
         startAutoSaveScheduler()
+    }
+
+    /**
+     * Called when returning from System Settings (e.g. after granting MANAGE_EXTERNAL_STORAGE)
+     * to immediately create `/storage/emulated/0/BornoVoice/{Clipboard,Suggestion}` and sync JSONs.
+     */
+    fun syncToPublicStorageIfReady() {
+        ioScope.launch {
+            runCatching {
+                clipboardDir.mkdirs()
+                suggestionDir.mkdirs()
+            }
+            saveAllSilently()
+        }
     }
 
     private fun bootstrapFromFoldersIfEmpty() {
         ioScope.launch {
             try {
-                if (clipboardHistory.items.value.isEmpty() && clipboardFile.exists() && clipboardFile.length() > 0L) {
-                    val decoded = DataFolderBackupCodecs.decodeClipboard(clipboardFile.readText(Charsets.UTF_8))
-                    if (decoded.items.isNotEmpty()) {
-                        clipboardHistory.replaceAll(decoded.items)
+                if (clipboardHistory.items.value.isEmpty()) {
+                    val candidate = findExistingClipboardFile()
+                    if (candidate != null && candidate.exists() && candidate.length() > 0L) {
+                        val decoded = DataFolderBackupCodecs.decodeClipboard(candidate.readText(Charsets.UTF_8))
+                        if (decoded.items.isNotEmpty()) {
+                            clipboardHistory.replaceAll(decoded.items)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -99,14 +164,13 @@ class BornoVoiceDataBackupManager(
             }
 
             try {
-                if (userDictionary.words.value.isEmpty() &&
-                    userDictionary.deletedWords.value.isEmpty() &&
-                    suggestionFile.exists() &&
-                    suggestionFile.length() > 0L
-                ) {
-                    val decoded = DataFolderBackupCodecs.decodeSuggestions(suggestionFile.readText(Charsets.UTF_8))
-                    if (decoded.words.isNotEmpty() || decoded.deletedWords.isNotEmpty()) {
-                        userDictionary.replaceAll(decoded.words, decoded.deletedWords)
+                if (userDictionary.words.value.isEmpty() && userDictionary.deletedWords.value.isEmpty()) {
+                    val candidate = findExistingSuggestionFile()
+                    if (candidate != null && candidate.exists() && candidate.length() > 0L) {
+                        val decoded = DataFolderBackupCodecs.decodeSuggestions(candidate.readText(Charsets.UTF_8))
+                        if (decoded.words.isNotEmpty() || decoded.deletedWords.isNotEmpty()) {
+                            userDictionary.replaceAll(decoded.words, decoded.deletedWords)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -115,13 +179,32 @@ class BornoVoiceDataBackupManager(
         }
     }
 
+    private fun findExistingClipboardFile(): File? {
+        val candidates = listOf(
+            File(File(publicBornoVoiceRoot(), CLIPBOARD_SUBDIR), CLIPBOARD_FILE_NAME),
+            File(File(publicBornoVoiceRoot(), CLIPBOARD_SUBDIR), LEGACY_CLIPBOARD_FILE_NAME),
+            File(File(appFallbackBornoVoiceRoot(), CLIPBOARD_SUBDIR), CLIPBOARD_FILE_NAME),
+            File(File(appFallbackBornoVoiceRoot(), CLIPBOARD_SUBDIR), LEGACY_CLIPBOARD_FILE_NAME)
+        )
+        return candidates.firstOrNull { it.exists() && it.length() > 0L }
+    }
+
+    private fun findExistingSuggestionFile(): File? {
+        val candidates = listOf(
+            File(File(publicBornoVoiceRoot(), SUGGESTION_SUBDIR), SUGGESTION_FILE_NAME),
+            File(File(publicBornoVoiceRoot(), SUGGESTION_SUBDIR), LEGACY_SUGGESTION_FILE_NAME),
+            File(File(appFallbackBornoVoiceRoot(), SUGGESTION_SUBDIR), SUGGESTION_FILE_NAME),
+            File(File(appFallbackBornoVoiceRoot(), SUGGESTION_SUBDIR), LEGACY_SUGGESTION_FILE_NAME)
+        )
+        return candidates.firstOrNull { it.exists() && it.length() > 0L }
+    }
+
     /**
      * Runs an automatic background save of both Clipboard and Suggestion JSON files every 5 minutes.
      */
     private fun startAutoSaveScheduler() {
         autoSaveJob?.cancel()
         autoSaveJob = ioScope.launch {
-            // Initial save shortly after app/IME startup so JSON files are immediately populated
             delay(5_000L)
             while (isActive) {
                 saveAllSilently()
@@ -204,9 +287,14 @@ class BornoVoiceDataBackupManager(
         val pinnedCount = items.count { it.isPinned }
         if (writeClipboardJsonToDisk()) {
             _lastAutoSaveMs.value = System.currentTimeMillis()
+            val folderNotice = if (isUsingPublicStorage) {
+                "/storage/emulated/0/BornoVoice/Clipboard/clipboard.json"
+            } else {
+                "app backup folder (grant Storage Access in Permissions for /storage/emulated/0/BornoVoice)"
+            }
             FolderBackupResult(
                 success = true,
-                message = "Saved ${items.size} clip(s) ($pinnedCount pinned) to BornoVoice/Clipboard/",
+                message = "Saved ${items.size} clip(s) ($pinnedCount pinned) to $folderNotice",
                 filePath = clipboardFilePath
             )
         } else {
@@ -220,11 +308,11 @@ class BornoVoiceDataBackupManager(
 
     suspend fun restoreClipboardFromFolder(): FolderBackupResult = withContext(Dispatchers.IO) {
         try {
-            val file = clipboardFile
-            if (!file.exists() || file.length() == 0L) {
+            val file = findExistingClipboardFile()
+            if (file == null || !file.exists() || file.length() == 0L) {
                 return@withContext FolderBackupResult(
                     success = false,
-                    message = "No backup found yet in BornoVoice/Clipboard/clipboard_data.json.",
+                    message = "No backup found yet in BornoVoice/Clipboard/$CLIPBOARD_FILE_NAME.",
                     filePath = clipboardFilePath
                 )
             }
@@ -234,7 +322,7 @@ class BornoVoiceDataBackupManager(
             val pinnedCount = decoded.items.count { it.isPinned }
             FolderBackupResult(
                 success = true,
-                message = "Restored ${decoded.items.size} clip(s) ($pinnedCount pinned) from BornoVoice/Clipboard/",
+                message = "Restored ${decoded.items.size} clip(s) ($pinnedCount pinned) from ${file.absolutePath}",
                 filePath = clipboardFilePath
             )
         } catch (e: Exception) {
@@ -261,7 +349,7 @@ class BornoVoiceDataBackupManager(
             val pinnedCount = decoded.items.count { it.isPinned }
             FolderBackupResult(
                 success = true,
-                message = "Imported ${decoded.items.size} clip(s) ($pinnedCount pinned) and synced to BornoVoice/Clipboard/",
+                message = "Imported ${decoded.items.size} clip(s) ($pinnedCount pinned) and synced to BornoVoice/Clipboard/$CLIPBOARD_FILE_NAME",
                 filePath = clipboardFilePath
             )
         } catch (e: Exception) {
@@ -280,9 +368,14 @@ class BornoVoiceDataBackupManager(
         val wordCount = userDictionary.words.value.size
         if (writeSuggestionsJsonToDisk()) {
             _lastAutoSaveMs.value = System.currentTimeMillis()
+            val folderNotice = if (isUsingPublicStorage) {
+                "/storage/emulated/0/BornoVoice/Suggestion/suggestion.json"
+            } else {
+                "app backup folder (grant Storage Access in Permissions for /storage/emulated/0/BornoVoice)"
+            }
             FolderBackupResult(
                 success = true,
-                message = "Saved $wordCount learned word(s) to BornoVoice/Suggestion/",
+                message = "Saved $wordCount learned word(s) to $folderNotice",
                 filePath = suggestionFilePath
             )
         } else {
@@ -296,11 +389,11 @@ class BornoVoiceDataBackupManager(
 
     suspend fun restoreSuggestionsFromFolder(): FolderBackupResult = withContext(Dispatchers.IO) {
         try {
-            val file = suggestionFile
-            if (!file.exists() || file.length() == 0L) {
+            val file = findExistingSuggestionFile()
+            if (file == null || !file.exists() || file.length() == 0L) {
                 return@withContext FolderBackupResult(
                     success = false,
-                    message = "No backup found yet in BornoVoice/Suggestion/suggestions_data.json.",
+                    message = "No backup found yet in BornoVoice/Suggestion/$SUGGESTION_FILE_NAME.",
                     filePath = suggestionFilePath
                 )
             }
@@ -309,7 +402,7 @@ class BornoVoiceDataBackupManager(
             userDictionary.replaceAll(decoded.words, decoded.deletedWords)
             FolderBackupResult(
                 success = true,
-                message = "Restored ${decoded.words.size} learned word(s) from BornoVoice/Suggestion/",
+                message = "Restored ${decoded.words.size} learned word(s) from ${file.absolutePath}",
                 filePath = suggestionFilePath
             )
         } catch (e: Exception) {
@@ -335,7 +428,7 @@ class BornoVoiceDataBackupManager(
             writeSuggestionsJsonToDisk()
             FolderBackupResult(
                 success = true,
-                message = "Imported ${decoded.words.size} learned word(s) and synced to BornoVoice/Suggestion/",
+                message = "Imported ${decoded.words.size} learned word(s) and synced to BornoVoice/Suggestion/$SUGGESTION_FILE_NAME",
                 filePath = suggestionFilePath
             )
         } catch (e: Exception) {

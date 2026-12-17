@@ -2,8 +2,8 @@ package com.offlinevoice.core.keyboard
 
 /**
  * Pure-Kotlin JSON codecs for dedicated BornoVoice data folders:
- * - `BornoVoice/Clipboard/clipboard_data.json`
- * - `BornoVoice/Suggestion/suggestions_data.json`
+ * - `BornoVoice/Clipboard/clipboard.json`
+ * - `BornoVoice/Suggestion/suggestion.json`
  */
 data class ClipboardBackupData(
     val version: Int = 1,

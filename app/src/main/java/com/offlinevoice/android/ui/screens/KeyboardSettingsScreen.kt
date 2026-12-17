@@ -85,6 +85,7 @@ fun KeyboardSettingsMenuScreen(
     val activeTheme = KeyboardThemeCatalog.findById(keyboardSettings.selectedThemeId)
     val grantedPermissionsCount = listOf(
         systemStatus.hasAllSmsOtpPermissions,
+        systemStatus.hasStorageAccessPermission,
         systemStatus.isNotificationListenerEnabled,
         systemStatus.isImeEnabled,
         systemStatus.isImeDefault,
@@ -181,8 +182,8 @@ fun KeyboardSettingsMenuScreen(
                     )
                     SettingsMenuRow(
                         icon = Icons.Filled.Security,
-                        title = "Permissions",
-                        subtitle = "$grantedPermissionsCount/6 active · SMS OTP, Notification Access, IME & Mic",
+                        title = "Permission Manager",
+                        subtitle = "$grantedPermissionsCount/7 Granted · SMS OTP, Storage, Notification & IME",
                         tag = "kb_menu_permissions",
                         onClick = { onOpenSection(SettingsSection.PERMISSIONS) }
                     )
