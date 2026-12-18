@@ -1,4 +1,4 @@
-name: Build & Release BornoVoice APK
+name: Build & Release Smart-VPN APK
 
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
       - name: Build Signed Release APK
         env:
           KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD || '123456' }}
-          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS || 'bornovoice' }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS || 'smartvpn' }}
           KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD || '123456' }}
         run: |
           test -f app/release.keystore
@@ -43,13 +43,13 @@ jobs:
       - name: Rename APK with version
         run: |
           mkdir -p release-apk
-          cp app/build/outputs/apk/release/app-release.apk release-apk/BornoVoice-v1.0.${{ github.run_number }}.apk
+          cp app/build/outputs/apk/release/app-release.apk release-apk/SmartVPN-v1.0.${{ github.run_number }}.apk
 
       - name: Publish to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: BornoVoice v1.0.${{ github.run_number }}
+          name: Smart-VPN v1.0.${{ github.run_number }}
           body: |
             Automatic APK build for commit `${{ github.sha }}`
             **Changes:** ${{ github.event.head_commit.message }}
