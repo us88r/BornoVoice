@@ -16,6 +16,9 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.telephony"
@@ -85,6 +88,27 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Dedicated Accessibility Service for Screen Reading & Captcha Auto-Fill -->
+        <service
+            android:name="com.offlinevoice.android.accessibility.BornoAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- On-Demand Screen Reading MediaProjection Foreground Service (Android 14+ compliant) -->
+        <service
+            android:name="com.offlinevoice.android.accessibility.ScreenReadingProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection"
+            android:label="@string/screen_reading_service_name" />
 
     </application>
 

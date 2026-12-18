@@ -138,6 +138,16 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                 }
             }
         }
+        viewModelScope.launch {
+            combine(
+                container.screenCaptchaStore.isAccessibilityConnected,
+                container.screenCaptchaStore.isMediaProjectionActive
+            ) { _, _ ->
+                SystemStatusChecker.check(appContext)
+            }.collect { status ->
+                _uiState.update { it.copy(systemStatus = status) }
+            }
+        }
     }
 
     private data class Snapshot(

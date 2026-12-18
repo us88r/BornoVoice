@@ -27,12 +27,16 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.MainActivity
 import com.example.R
+import com.offlinevoice.android.accessibility.BornoAccessibilityService
 import com.offlinevoice.android.BornoVoiceApplication
 import com.offlinevoice.android.ui.views.CompactWaveformView
 import com.offlinevoice.android.util.ClipboardHelper
 import com.offlinevoice.android.voice.AndroidSpeechRecognizerController
 import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
+import com.offlinevoice.core.keyboard.CaptchaKind
+import com.offlinevoice.core.keyboard.CaptchaSolution
+import com.offlinevoice.core.keyboard.CaptchaSolver
 import com.offlinevoice.core.keyboard.EmojiCategory
 import com.offlinevoice.core.keyboard.KeyAction
 import com.offlinevoice.core.keyboard.KeyboardLayer
@@ -93,6 +97,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var currentLayer: KeyboardLayer = KeyboardLayer.NORMAL
     private var activePanel: ActivePanel = ActivePanel.KEYBOARD
     private var activeDetectedOtp: String? = null
+    private var activeDetectedCaptcha: CaptchaSolution? = null
     private var currentEnterSpec: SmartEnterSpec = SmartEnterSpec(
         action = SmartEnterAction.NEWLINE,
         imeActionId = SmartEnterAction.IME_ACTION_NONE,
@@ -720,6 +725,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (::otpController.isInitialized) {
             otpController.onInputViewStarted(activeInfo, container.clipboardHistory)
         }
+        evaluateCaptchaOnInputStart(activeInfo)
         refreshSuggestionsUI()
         if (::rootLayout.isInitialized) {
             ViewCompat.requestApplyInsets(rootLayout)
@@ -849,6 +855,105 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         )
     }
 
+    private fun isCurrentFieldCaptchaField(info: EditorInfo? = currentInputEditorInfo): Boolean {
+        if (info == null) return false
+        return CaptchaSolver.isCaptchaField(
+            hintText = info.hintText?.toString(),
+            labelText = info.label?.toString(),
+            fieldName = info.fieldName?.toString()
+        )
+    }
+
+    private fun evaluateCaptchaOnInputStart(info: EditorInfo?) {
+        val store = BornoVoiceApplication.container(this).screenCaptchaStore
+        val isCaptcha = isCurrentFieldCaptchaField(info)
+        val fresh = store.getFreshUnconsumedCaptcha()
+        activeDetectedCaptcha = fresh
+
+        if (isCaptcha) {
+            val ic = currentInputConnection
+            val isEmpty = ic?.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
+                ic?.getTextAfterCursor(16, 0).isNullOrEmpty()
+            if (fresh != null && isEmpty) {
+                insertCaptchaSolution(fresh)
+                return
+            }
+            if (BornoAccessibilityService.isConnected()) {
+                BornoAccessibilityService.getInstance()?.requestManualScreenScan { scanned ->
+                    if (scanned != null && isCurrentFieldCaptchaField()) {
+                        val nowIc = currentInputConnection
+                        val nowEmpty = nowIc?.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
+                            nowIc?.getTextAfterCursor(16, 0).isNullOrEmpty()
+                        if (nowEmpty) {
+                            insertCaptchaSolution(scanned)
+                        } else {
+                            activeDetectedCaptcha = scanned
+                            refreshSuggestionsUI()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun insertCaptchaSolution(
+        solution: CaptchaSolution,
+        submitAfterFill: Boolean = false
+    ) {
+        if (solution.answer.isEmpty()) return
+        val answer = solution.answer
+        val store = BornoVoiceApplication.container(this).screenCaptchaStore
+        commitComposingIfNeeded()
+        store.markConsumed(answer)
+        activeDetectedCaptcha = null
+        refreshSuggestionsUI()
+
+        commitDigitsSequentially(answer) { committedCount ->
+            val filled = if (committedCount > 0) {
+                true
+            } else {
+                // Fallback to Accessibility ACTION_SET_TEXT / ACTION_PASTE preserving exact case
+                BornoAccessibilityService.getInstance()?.fillTextIntoFocusedField(answer) == true
+            }
+            if (filled) {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                if (submitAfterFill) {
+                    val ic = currentInputConnection
+                    updateSmartEnterSpec(currentInputEditorInfo)
+                    if (ic != null && currentEnterSpec.shouldSubmitAction) {
+                        val handled = ic.performEditorAction(currentEnterSpec.imeActionId)
+                        if (!handled) {
+                            sendDefaultEditorAction(true)
+                        }
+                    }
+                }
+            }
+            refreshSuggestionsUI()
+        }
+    }
+
+    private fun triggerManualCaptchaScanAndFill(submitAfterFill: Boolean = false) {
+        val service = BornoAccessibilityService.getInstance()
+        if (service == null) {
+            refreshSuggestionsUI()
+            return
+        }
+        feedbackHelper.triggerKeyFeedback(currentSettings)
+        service.requestManualScreenScan { scanned ->
+            if (scanned != null) {
+                activeDetectedCaptcha = scanned
+                val ic = currentInputConnection
+                val isEmpty = ic?.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
+                    ic?.getTextAfterCursor(16, 0).isNullOrEmpty()
+                if (isEmpty || submitAfterFill) {
+                    insertCaptchaSolution(scanned, submitAfterFill = submitAfterFill)
+                } else {
+                    refreshSuggestionsUI()
+                }
+            }
+        }
+    }
+
     private fun pasteFromClipboardPanel(rawText: String) {
         val ic = currentInputConnection ?: return
         commitComposingIfNeeded()
@@ -944,10 +1049,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         ic: android.view.inputmethod.InputConnection,
         ch: Char
     ): Boolean {
+        // Strictly commit exact character string first so uppercase/lowercase captcha order is preserved
         val committed = runCatching { ic.commitText(ch.toString(), 1) }.getOrDefault(false)
         if (committed) return true
         val keyCode = keyCodeForChar(ch)
         if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
+            val meta = if (ch.isUpperCase()) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+            val now = android.os.SystemClock.uptimeMillis()
+            val downSent = runCatching {
+                ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+            }.getOrDefault(false)
+            val upSent = runCatching {
+                ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
+            }.getOrDefault(false)
+            if (downSent && upSent) return true
             sendDownUpKeyEvents(keyCode)
             return true
         }
@@ -1024,6 +1139,29 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             sessionController.state.collectLatest { state ->
                 if (::inlineVoiceBar.isInitialized) {
                     updateVoiceBarUi(state)
+                }
+            }
+        }
+
+        serviceScope.launch {
+            container.screenCaptchaStore.latestCaptcha.collectLatest { solution ->
+                if (isSequentialFillActive) return@collectLatest
+                activeDetectedCaptcha = solution
+                if (solution != null &&
+                    isInputViewShown &&
+                    isCurrentFieldCaptchaField()
+                ) {
+                    val ic = currentInputConnection
+                    val isEmpty = ic?.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
+                        ic?.getTextAfterCursor(16, 0).isNullOrEmpty()
+                    val unconsumed = container.screenCaptchaStore.getFreshUnconsumedCaptcha()
+                    if (isEmpty && unconsumed != null && unconsumed.answer == solution.answer) {
+                        insertCaptchaSolution(unconsumed)
+                        return@collectLatest
+                    }
+                }
+                if (::suggestionStripScroll.isInitialized) {
+                    refreshSuggestionsUI()
                 }
             }
         }
@@ -1477,6 +1615,21 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     shadowPreviousWord = shadowCurrentWord.toString()
                     shadowCurrentWord.clear()
                 }
+                val isCaptchaEmpty = isCurrentFieldCaptchaField() &&
+                    ic.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
+                    ic.getTextAfterCursor(16, 0).isNullOrEmpty()
+                if (isCaptchaEmpty) {
+                    val pendingCaptcha = activeDetectedCaptcha
+                        ?: BornoVoiceApplication.container(this).screenCaptchaStore.getFreshCaptcha()
+                    if (pendingCaptcha != null) {
+                        insertCaptchaSolution(pendingCaptcha, submitAfterFill = false)
+                        return
+                    }
+                    if (BornoAccessibilityService.isConnected()) {
+                        triggerManualCaptchaScanAndFill(submitAfterFill = false)
+                        return
+                    }
+                }
                 updateSmartEnterSpec(currentInputEditorInfo)
                 if (currentEnterSpec.shouldSubmitAction) {
                     val actionHandled = ic.performEditorAction(currentEnterSpec.imeActionId)
@@ -1920,11 +2073,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
         val detectedOtp = activeDetectedOtp
         val container = BornoVoiceApplication.container(this)
+        val detectedCaptcha = activeDetectedCaptcha ?: container.screenCaptchaStore.getFreshCaptcha()
+        val isCaptchaFocused = isCurrentFieldCaptchaField()
+        val showScanCaptchaChip = detectedCaptcha == null &&
+            isCaptchaFocused &&
+            BornoAccessibilityService.isConnected()
         val numericOrOtpContext = isCurrentFieldNumericOrOtp()
         val clipPasteDigits = if (numericOrOtpContext) {
             container.clipboardHistory.items.value.firstOrNull()?.text?.let { rawClip ->
                 OtpDetector.extractMultiBoxDigits(rawClip, allowFullSentenceOtp = true)
-            }?.takeIf { it != detectedOtp }
+            }?.takeIf { it != detectedOtp && it != detectedCaptcha?.answer }
         } else {
             null
         }
@@ -1937,6 +2095,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 actionSuggestionWord != null ||
                 editingSuggestionOriginal != null ||
                 detectedOtp != null ||
+                detectedCaptcha != null ||
+                showScanCaptchaChip ||
                 clipPasteDigits != null)
 
         if (!shouldShow) {
@@ -1958,12 +2118,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return
         }
 
-        // Mode C: Standard Real-time Suggestion Chips + Smart OTP / Multi-Box Clipboard Chips
+        // Mode C: Standard Real-time Suggestion Chips + Smart OTP / Captcha / Multi-Box Clipboard Chips
         val (currentWord, previousWord) = extractWordContextBeforeCursor()
         val dictStore = container.userDictionary
         val savedSnippets = container.clipboardHistory.items.value.map { it.text }
         val activeCaseMode = resolveActiveSuggestionCaseMode(currentWord)
-        val actionChipCount = (if (detectedOtp != null) 1 else 0) + (if (clipPasteDigits != null) 1 else 0)
+        val actionChipCount = (if (detectedOtp != null) 1 else 0) +
+            (if (detectedCaptcha != null || showScanCaptchaChip) 1 else 0) +
+            (if (clipPasteDigits != null) 1 else 0)
         val candidates = TextPredictionEngine.predict(
             currentWord = currentWord,
             previousWord = previousWord,
@@ -1975,12 +2137,70 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             maxResults = (4 - actionChipCount).coerceAtLeast(2)
         )
 
-        if (candidates.isEmpty() && detectedOtp == null && clipPasteDigits == null) {
+        if (candidates.isEmpty() &&
+            detectedOtp == null &&
+            detectedCaptcha == null &&
+            !showScanCaptchaChip &&
+            clipPasteDigits == null
+        ) {
             suggestionStripScroll.visibility = View.GONE
             return
         }
 
         suggestionStripRow.removeAllViews()
+        if (detectedCaptcha != null) {
+            val accentBg = currentTheme.accent.toInt()
+            val accentFg = contrastText(accentBg)
+            val labelText = if (detectedCaptcha.kind == CaptchaKind.MATH && !detectedCaptcha.expression.isNullOrBlank()) {
+                "${detectedCaptcha.expression} = ${detectedCaptcha.answer}"
+            } else {
+                "Captcha: ${detectedCaptcha.answer}"
+            }
+            val captchaChip = TextView(this).apply {
+                text = labelText
+                contentDescription = "Auto-fill captcha ${detectedCaptcha.answer}"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(accentFg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                background = rounded(fill = accentBg, radiusDp = 8f, stroke = null)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(4)
+                }
+                setOnClickListener { insertCaptchaSolution(detectedCaptcha) }
+            }
+            suggestionStripRow.addView(captchaChip)
+        } else if (showScanCaptchaChip) {
+            val scanBg = currentTheme.functionalKeyBg.toInt()
+            val scanFg = currentTheme.keyText.toInt()
+            val scanChip = TextView(this).apply {
+                text = "Scan Captcha"
+                contentDescription = "Scan screen for captcha"
+                gravity = Gravity.CENTER
+                maxLines = 1
+                setTextColor(scanFg)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = rounded(fill = scanBg, radiusDp = 8f, stroke = currentTheme.accent.toInt())
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.MATCH_PARENT
+                ).apply {
+                    marginStart = dp(2)
+                    marginEnd = dp(4)
+                }
+                setOnClickListener { triggerManualCaptchaScanAndFill() }
+            }
+            suggestionStripRow.addView(scanChip)
+        }
         if (detectedOtp != null) {
             val accentBg = currentTheme.accent.toInt()
             val accentFg = contrastText(accentBg)
@@ -2007,8 +2227,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             suggestionStripRow.addView(otpChip)
         }
         if (clipPasteDigits != null) {
-            val pasteBg = if (detectedOtp == null) currentTheme.accent.toInt() else currentTheme.functionalKeyBg.toInt()
-            val pasteFg = if (detectedOtp == null) contrastText(pasteBg) else currentTheme.keyText.toInt()
+            val pasteBg = if (detectedOtp == null && detectedCaptcha == null) {
+                currentTheme.accent.toInt()
+            } else {
+                currentTheme.functionalKeyBg.toInt()
+            }
+            val pasteFg = if (detectedOtp == null && detectedCaptcha == null) {
+                contrastText(pasteBg)
+            } else {
+                currentTheme.keyText.toInt()
+            }
             val clipChip = TextView(this).apply {
                 text = "Paste: $clipPasteDigits"
                 contentDescription = "Paste $clipPasteDigits"
@@ -2022,7 +2250,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 background = rounded(
                     fill = pasteBg,
                     radiusDp = 8f,
-                    stroke = if (detectedOtp == null) null else currentTheme.accent.toInt()
+                    stroke = if (detectedOtp == null && detectedCaptcha == null) null else currentTheme.accent.toInt()
                 )
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -2036,7 +2264,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             suggestionStripRow.addView(clipChip)
         }
         candidates.forEachIndexed { index, cand ->
-            val isHighlighted = detectedOtp == null && index == 0 &&
+            val isHighlighted = detectedOtp == null && detectedCaptcha == null && index == 0 &&
                 (cand.isAutoCorrection || composingBuffer.isNotEmpty())
             val chipBg = if (isHighlighted) currentTheme.accent.toInt() else currentTheme.keyBg.toInt()
             val chipFg = if (isHighlighted) contrastText(chipBg) else currentTheme.keyText.toInt()

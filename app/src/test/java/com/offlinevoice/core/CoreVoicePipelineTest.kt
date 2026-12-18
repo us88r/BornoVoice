@@ -2,6 +2,8 @@ package com.offlinevoice.core
 
 import com.offlinevoice.android.data.BornoVoiceDataBackupManager
 import com.offlinevoice.core.keyboard.BornoVoiceBackupPayload
+import com.offlinevoice.core.keyboard.CaptchaKind
+import com.offlinevoice.core.keyboard.CaptchaSolver
 import com.offlinevoice.core.keyboard.ClipboardBackupData
 import com.offlinevoice.core.keyboard.ClipboardItem
 import com.offlinevoice.core.keyboard.DataFolderBackupCodecs
@@ -776,5 +778,65 @@ class CoreVoicePipelineTest {
         assertEquals("clipboard.json", BornoVoiceDataBackupManager.CLIPBOARD_FILE_NAME)
         assertEquals("suggestion.json", BornoVoiceDataBackupManager.SUGGESTION_FILE_NAME)
         assertEquals(300_000L, BornoVoiceDataBackupManager.AUTO_SAVE_INTERVAL_MS)
+    }
+
+    @Test
+    fun captchaSolverHandlesMathAndCaseSensitiveTextCaptchas() {
+        // Captcha field detection
+        assertTrue(CaptchaSolver.isCaptchaField(hintText = "Enter captcha code"))
+        assertTrue(CaptchaSolver.isCaptchaField(viewIdResourceName = "com.app:id/txt_captcha_input"))
+        assertTrue(CaptchaSolver.isCaptchaField(labelText = "ক্যাপচা লিখুন"))
+        assertFalse(CaptchaSolver.isCaptchaField(hintText = "Full name"))
+
+        // Math captcha calculation across +, -, ×, ÷, word operators, and Indic numerals
+        val add = CaptchaSolver.solveMathCaptcha("13 + 19 = ?")
+        assertEquals(CaptchaKind.MATH, add?.kind)
+        assertEquals("32", add?.answer)
+
+        val addPlain = CaptchaSolver.solveMathCaptcha("13 + 19", requireQuestionOrEquals = false)
+        assertEquals("32", addPlain?.answer)
+
+        val sub = CaptchaSolver.solveMathCaptcha("45 - 17 =")
+        assertEquals("28", sub?.answer)
+
+        val mul = CaptchaSolver.solveMathCaptcha("8 × 7 = ?")
+        assertEquals("56", mul?.answer)
+
+        val mulX = CaptchaSolver.solveMathCaptcha("6 x 9")
+        assertEquals("54", mulX?.answer)
+
+        val div = CaptchaSolver.solveMathCaptcha("36 ÷ 4 = ?")
+        assertEquals("9", div?.answer)
+
+        val wordMath = CaptchaSolver.solveMathCaptcha("What is 14 plus 28?")
+        assertEquals("42", wordMath?.answer)
+
+        val bengaliMath = CaptchaSolver.solveMathCaptcha("১৩ + ১৯ = ?")
+        assertEquals("32", bengaliMath?.answer)
+
+        // Reject dates and division by zero
+        assertNull(CaptchaSolver.solveMathCaptcha("2026-12-18"))
+        assertNull(CaptchaSolver.solveMathCaptcha("10 / 0 = ?"))
+
+        // Case-sensitive alphanumeric captcha must preserve exact original case
+        val textCaptcha = CaptchaSolver.findBestCaptchaInScreenText(
+            screenTexts = listOf("Enter the captcha below", "Refresh", "fEkP52", "Submit")
+        )
+        assertEquals(CaptchaKind.TEXT, textCaptcha?.kind)
+        assertEquals("fEkP52", textCaptcha?.answer)
+
+        // Spaced OCR output collapses cleanly while preserving exact case
+        val spacedCaptcha = CaptchaSolver.extractTextCaptcha(
+            lines = listOf("Security Code", "a B 9 k Q 4"),
+            hasCaptchaContext = true
+        )
+        assertEquals("aB9kQ4", spacedCaptcha?.answer)
+
+        // Math captcha wins over surrounding UI text
+        val mathFromScreen = CaptchaSolver.findBestCaptchaInScreenText(
+            screenTexts = listOf("Human Verification", "13", "+", "19", "Submit")
+        )
+        assertEquals(CaptchaKind.MATH, mathFromScreen?.kind)
+        assertEquals("32", mathFromScreen?.answer)
     }
 }
