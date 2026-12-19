@@ -2062,9 +2062,36 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         feedbackHelper.triggerKeyFeedback(currentSettings)
         actionSuggestionWord = null
 
-        val (currentWord, _) = extractWordContextBeforeCursor()
-        val caseMode = resolveActiveSuggestionCaseMode(currentWord)
+        val (extractedWord, _) = extractWordContextBeforeCursor()
+        val hasComposing = composingBuffer.isNotEmpty()
+        val partialWord = if (hasComposing) composingBuffer.toString() else extractedWord
+        val caseMode = resolveActiveSuggestionCaseMode(partialWord)
         val word = TextPredictionEngine.applyDynamicCase(rawWord, caseMode)
+
+        // Read surrounding text BEFORE starting the batch edit so we never trigger a
+        // mid-mutation IPC flush in editors like the Gemini chat bar or Compose fields.
+        val exactBeforePartial = if (!hasComposing && partialWord.isNotEmpty()) {
+            ic.getTextBeforeCursor(partialWord.length, 0)?.toString().orEmpty()
+        } else {
+            ""
+        }
+        val shouldDeletePartial = !hasComposing &&
+            partialWord.isNotEmpty() &&
+            exactBeforePartial == partialWord
+
+        val leadingSpace = if (!hasComposing && partialWord.isEmpty()) {
+            val charBefore = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+            if (charBefore.isNotEmpty() &&
+                !isMaskedOrRestrictedText(charBefore) &&
+                isTokenChar(charBefore.last())
+            ) {
+                " "
+            } else {
+                ""
+            }
+        } else {
+            ""
+        }
 
         val multiBoxDigits = if (isCurrentFieldNumericOrOtp()) {
             OtpDetector.extractMultiBoxDigits(word, allowFullSentenceOtp = false)
@@ -2072,14 +2099,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             null
         }
         if (multiBoxDigits != null) {
-            composingBuffer.clear()
-            val deleteCount = when {
-                currentWord.isNotEmpty() -> currentWord.length
-                shadowCurrentWord.isNotEmpty() -> shadowCurrentWord.length
-                else -> 0
-            }
-            if (deleteCount > 0) {
-                ic.deleteSurroundingText(deleteCount, 0)
+            ic.beginBatchEdit()
+            try {
+                if (hasComposing) {
+                    composingBuffer.clear()
+                    ic.setComposingText("", 1)
+                    ic.finishComposingText()
+                } else if (shouldDeletePartial) {
+                    ic.deleteSurroundingText(partialWord.length, 0)
+                    ic.finishComposingText()
+                }
+            } finally {
+                ic.endBatchEdit()
             }
             shadowPreviousWord = cleanTokenForBigram(word)
             shadowCurrentWord.clear()
@@ -2089,30 +2120,29 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return
         }
 
-        if (composingBuffer.isNotEmpty()) {
-            composingBuffer.clear()
-            ic.commitText("$word ", 1)
-        } else {
-            val deleteCount = when {
-                currentWord.isNotEmpty() -> currentWord.length
-                shadowCurrentWord.isNotEmpty() -> shadowCurrentWord.length
-                else -> 0
-            }
-            if (deleteCount > 0) {
-                ic.deleteSurroundingText(deleteCount, 0)
-            }
-            val beforeNow = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-            val leadingSpace = if (beforeNow.isNotEmpty() && !isMaskedOrRestrictedText(beforeNow) && isTokenChar(beforeNow.last())) {
-                " "
+        ic.beginBatchEdit()
+        try {
+            if (hasComposing) {
+                composingBuffer.clear()
+                ic.commitText("$word ", 1)
             } else {
-                ""
+                if (shouldDeletePartial) {
+                    ic.deleteSurroundingText(partialWord.length, 0)
+                }
+                ic.commitText("$leadingSpace$word ", 1)
             }
-            ic.commitText("$leadingSpace$word ", 1)
+            ic.finishComposingText()
+        } finally {
+            ic.endBatchEdit()
         }
+
+        // Reset internal word buffers and refresh suggestion bar without any delete/clear event
+        composingBuffer.clear()
         shadowPreviousWord = cleanTokenForBigram(word)
         shadowCurrentWord.clear()
         learnWord(rawWord)
         BornoVoiceApplication.container(this).dataBackupManager.triggerSuggestionSaveAsync()
+
         // Release single-shot Shift after inserting a suggestion
         if (currentLayer == KeyboardLayer.SHIFT) {
             currentLayer = KeyboardLayer.NORMAL
