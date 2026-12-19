@@ -20,14 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.ScreenshotMonitor
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
@@ -77,8 +75,6 @@ fun KeyboardPermissionsScreen(
     onRequestSmsPermissions: () -> Unit,
     onRequestStoragePermission: () -> Unit,
     onOpenNotificationListenerSettings: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
-    onRequestScreenReadingPermission: () -> Unit,
     onOpenImeSettings: () -> Unit,
     onSwitchDefaultIme: () -> Unit,
     onRequestMicPermission: () -> Unit,
@@ -89,30 +85,6 @@ fun KeyboardPermissionsScreen(
     BackHandler(onBack = onBack)
 
     val items = listOf(
-        PermissionItemSpec(
-            id = "accessibility",
-            title = "Accessibility Service (Screen Reading & Auto-Fill)",
-            description = "Reads on-screen text and labels, auto-solves math captchas (e.g. 13 + 19), and fills case-sensitive text captchas into the focused box on device.",
-            icon = Icons.Filled.AccessibilityNew,
-            isGranted = systemStatus.isAccessibilityServiceEnabled,
-            grantedLabel = "Granted",
-            pendingLabel = "Not Granted",
-            actionLabel = "Enable Service",
-            manageLabel = "Manage",
-            onAction = onOpenAccessibilitySettings
-        ),
-        PermissionItemSpec(
-            id = "screen_reading",
-            title = "Screen Reading / MediaProjection (Captcha OCR)",
-            description = "Grants on-demand screen frame capture for offline ML Kit OCR to read image-based math and alphanumeric captchas. No screenshots are saved or uploaded.",
-            icon = Icons.Filled.ScreenshotMonitor,
-            isGranted = systemStatus.isScreenReadingGranted,
-            grantedLabel = "Granted",
-            pendingLabel = "Not Granted",
-            actionLabel = "Allow Screen Read",
-            manageLabel = "Stop / Reset",
-            onAction = onRequestScreenReadingPermission
-        ),
         PermissionItemSpec(
             id = "sms_otp",
             title = "SMS OTP Auto-Read (RECEIVE_SMS & READ_SMS)",
@@ -249,8 +221,7 @@ fun KeyboardPermissionsScreen(
                 ) {
                     Icon(
                         imageVector = if (systemStatus.isOtpAutoFillReady &&
-                            systemStatus.hasStorageAccessPermission &&
-                            systemStatus.isAccessibilityServiceEnabled
+                            systemStatus.hasStorageAccessPermission
                         ) {
                             Icons.Filled.CheckCircle
                         } else {
@@ -258,8 +229,7 @@ fun KeyboardPermissionsScreen(
                         },
                         contentDescription = null,
                         tint = if (systemStatus.isOtpAutoFillReady &&
-                            systemStatus.hasStorageAccessPermission &&
-                            systemStatus.isAccessibilityServiceEnabled
+                            systemStatus.hasStorageAccessPermission
                         ) {
                             Color(0xFF16A34A)
                         } else {
@@ -270,9 +240,9 @@ fun KeyboardPermissionsScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (allReady) {
-                                "All Keyboard, OCR, OTP & Storage Permissions Granted"
-                            } else if (systemStatus.isOtpAutoFillReady && systemStatus.isAccessibilityServiceEnabled) {
-                                "OTP & Captcha Assistant Active ($grantedCount/${items.size} Granted)"
+                                "All Keyboard, OTP, Mic & Storage Permissions Granted"
+                            } else if (systemStatus.isOtpAutoFillReady) {
+                                "OTP Auto-Fill Active ($grantedCount/${items.size} Granted)"
                             } else {
                                 "Action Required ($grantedCount/${items.size} Permissions Granted)"
                             },

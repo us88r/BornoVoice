@@ -6,7 +6,6 @@ import com.offlinevoice.android.data.BornoVoiceDataBackupManager
 import com.offlinevoice.android.data.ClipboardHistoryStore
 import com.offlinevoice.android.data.KeyboardPreferencesRepository
 import com.offlinevoice.android.data.OtpInboxStore
-import com.offlinevoice.android.data.ScreenCaptchaStore
 import com.offlinevoice.android.data.UserDictionaryStore
 import com.offlinevoice.android.data.VoiceSettingsRepository
 import com.offlinevoice.android.ime.KeyboardFeedbackHelper
@@ -26,7 +25,6 @@ class VoiceAppContainer(context: Context) {
     val clipboardHistory: ClipboardHistoryStore = ClipboardHistoryStore(appContext)
     val userDictionary: UserDictionaryStore = UserDictionaryStore(appContext)
     val otpInboxStore: OtpInboxStore = OtpInboxStore()
-    val screenCaptchaStore: ScreenCaptchaStore = ScreenCaptchaStore()
     val feedbackHelper: KeyboardFeedbackHelper = KeyboardFeedbackHelper(appContext)
     val translationEngine: OnDeviceTranslationEngine = OnDeviceTranslationEngine()
     val dataBackupManager: BornoVoiceDataBackupManager = BornoVoiceDataBackupManager(

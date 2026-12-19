@@ -1,15 +1,8 @@
 package com.example
 
 import android.Manifest
-import android.app.Activity
-import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.media.projection.MediaProjectionManager
-import android.os.Build
 import android.os.Bundle
-import androidx.core.content.ContextCompat
-import com.offlinevoice.android.accessibility.ScreenReadingProjectionService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -166,30 +159,6 @@ private fun BornoVoiceRoot(
         if (!allGranted) {
             SystemStatusChecker.openStoragePermissionSettings(context)
         }
-    }
-
-    val mediaProjectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { activityResult ->
-        val data = activityResult.data
-        if (activityResult.resultCode == Activity.RESULT_OK && data != null) {
-            ScreenReadingProjectionService.start(context, activityResult.resultCode, data)
-        }
-        viewModel.refreshSystemStatus()
-    }
-
-    val launchMediaProjectionConsent: () -> Unit = {
-        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
-        if (mpm != null) {
-            mediaProjectionLauncher.launch(mpm.createScreenCaptureIntent())
-        }
-    }
-
-    val notificationsForProjectionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) {
-        // Proceed with MediaProjection prompt regardless of notification preference
-        launchMediaProjectionConsent()
     }
 
     // Zero-permission Android Photo Picker for custom keyboard background photo
@@ -465,24 +434,6 @@ private fun BornoVoiceRoot(
                                 },
                                 onOpenNotificationListenerSettings = {
                                     SystemStatusChecker.openNotificationListenerSettings(context)
-                                },
-                                onOpenAccessibilitySettings = {
-                                    SystemStatusChecker.openAccessibilitySettings(context)
-                                },
-                                onRequestScreenReadingPermission = {
-                                    if (ScreenReadingProjectionService.isProjectionActive()) {
-                                        ScreenReadingProjectionService.stop(context)
-                                        viewModel.refreshSystemStatus()
-                                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        ContextCompat.checkSelfPermission(
-                                            context,
-                                            Manifest.permission.POST_NOTIFICATIONS
-                                        ) != PackageManager.PERMISSION_GRANTED
-                                    ) {
-                                        notificationsForProjectionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        launchMediaProjectionConsent()
-                                    }
                                 },
                                 onOpenImeSettings = {
                                     SystemStatusChecker.openInputMethodSettings(context)

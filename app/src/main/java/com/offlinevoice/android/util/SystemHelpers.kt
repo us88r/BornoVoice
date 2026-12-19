@@ -17,8 +17,6 @@ import android.provider.Settings
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
-import com.offlinevoice.android.accessibility.BornoAccessibilityService
-import com.offlinevoice.android.accessibility.ScreenReadingProjectionService
 import com.offlinevoice.android.ime.BornoVoiceOtpNotificationService
 import com.offlinevoice.android.ime.VoiceKeyboardIME
 
@@ -38,8 +36,6 @@ data class SystemIntegrationStatus(
     val hasReadSmsPermission: Boolean = false,
     val hasStorageAccessPermission: Boolean = false,
     val isNotificationListenerEnabled: Boolean = false,
-    val isAccessibilityServiceEnabled: Boolean = false,
-    val isScreenReadingGranted: Boolean = false,
     val isIgnoringBatteryOptimizations: Boolean = false,
     val hasSystemAutofillEnabled: Boolean = true
 ) {
@@ -48,9 +44,6 @@ data class SystemIntegrationStatus(
 
     val isOtpAutoFillReady: Boolean
         get() = hasAllSmsOtpPermissions || isNotificationListenerEnabled
-
-    val isCaptchaAssistantReady: Boolean
-        get() = isAccessibilityServiceEnabled
 }
 
 object SystemStatusChecker {
@@ -64,8 +57,6 @@ object SystemStatusChecker {
             hasReadSmsPermission = hasReadSmsPermission(context),
             hasStorageAccessPermission = hasStorageAccess(context),
             isNotificationListenerEnabled = isNotificationListenerEnabled(context),
-            isAccessibilityServiceEnabled = isAccessibilityServiceEnabled(context),
-            isScreenReadingGranted = isScreenReadingGranted(),
             isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations(context),
             hasSystemAutofillEnabled = hasSystemAutofillEnabled(context)
         )
@@ -116,30 +107,6 @@ object SystemStatusChecker {
         return flat.split(":").any { entry ->
             entry.equals(shortName, ignoreCase = true) || entry.equals(fullName, ignoreCase = true)
         }
-    }
-
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        if (BornoAccessibilityService.isConnected()) return true
-        val enabled = Settings.Secure.getInt(
-            context.contentResolver,
-            Settings.Secure.ACCESSIBILITY_ENABLED,
-            0
-        ) == 1
-        if (!enabled) return false
-        val flat = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        val component = ComponentName(context, BornoAccessibilityService::class.java)
-        val shortName = component.flattenToShortString()
-        val fullName = component.flattenToString()
-        return flat.split(":").any { entry ->
-            entry.equals(shortName, ignoreCase = true) || entry.equals(fullName, ignoreCase = true)
-        }
-    }
-
-    fun isScreenReadingGranted(): Boolean {
-        return ScreenReadingProjectionService.isProjectionActive()
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
@@ -211,10 +178,6 @@ object SystemStatusChecker {
             if (startSafely(context, detailIntent)) return
         }
         startSafely(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-    }
-
-    fun openAccessibilitySettings(context: Context) {
-        startSafely(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
     @SuppressLint("BatteryLife")

@@ -4,11 +4,6 @@
     <!-- System Services -->
     <string name="ime_service_name">BornoVoice Keyboard</string>
     <string name="notification_listener_service_name">BornoVoice OTP Notification Reader</string>
-    <string name="accessibility_service_name">BornoVoice Screen Reader &amp; Captcha Assistant</string>
-    <string name="accessibility_service_description">Reads on-screen text and captcha prompts only when you enable it, helping auto-solve math captchas and fill case-sensitive captcha codes into the focused input field on device. No screen data leaves your phone.</string>
-    <string name="screen_reading_service_name">BornoVoice Screen Reading OCR</string>
-    <string name="screen_reading_notification_title">BornoVoice Screen Reading Active</string>
-    <string name="screen_reading_notification_text">Ready for on-device captcha OCR when requested from the keyboard.</string>
     <string name="ime_subtype_bangla">বাংলা টাইপ</string>
     <string name="ime_subtype_english_translate">English Voice</string>
 
