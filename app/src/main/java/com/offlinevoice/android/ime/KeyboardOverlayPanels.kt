@@ -4,9 +4,12 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -335,7 +338,43 @@ object KeyboardOverlayPanels {
                 dp(context, 42),
                 dp(context, 32)
             ).apply { marginStart = dp(context, 4) }
-            setOnClickListener { onBackspace() }
+            val repeatHandler = Handler(Looper.getMainLooper())
+            var repeated = false
+            val repeatTask = object : Runnable {
+                override fun run() {
+                    if (isAttachedToWindow && isPressed) {
+                        repeated = true
+                        onBackspace()
+                        repeatHandler.postDelayed(this, 60L)
+                    }
+                }
+            }
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        repeated = false
+                        view.isPressed = true
+                        repeatHandler.removeCallbacks(repeatTask)
+                        repeatHandler.postDelayed(repeatTask, 300L)
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        repeatHandler.removeCallbacks(repeatTask)
+                        view.isPressed = false
+                        if (!repeated) {
+                            onBackspace()
+                            view.performClick()
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        repeatHandler.removeCallbacks(repeatTask)
+                        view.isPressed = false
+                        true
+                    }
+                    else -> false
+                }
+            }
         }
         footer.addView(backspaceIconBtn)
 

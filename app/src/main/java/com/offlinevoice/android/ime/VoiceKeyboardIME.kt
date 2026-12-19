@@ -47,6 +47,7 @@ import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.OtpDetector
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SmartBackspacePolicy
 import com.offlinevoice.core.keyboard.SmartEnterAction
 import com.offlinevoice.core.keyboard.SmartEnterSpec
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
@@ -1717,38 +1718,86 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     /**
-     * Reliable Backspace handler across native EditTexts, WebView/JS OTP boxes, and terminals:
-     * - Clears active selection when present
-     * - Sends raw `KEYCODE_DEL` directly when in terminal/`TYPE_NULL` apps or when
-     *   `getTextBeforeCursor` is null/empty (so empty `maxlength=1` web OTP boxes erase & step back)
-     * - Falls back immediately to `KEYCODE_DEL` if `deleteSurroundingText(1, 0)` returns `false`
+     * Reliable Backspace handler across Chrome/WebViews, split OTP boxes, password/number fields,
+     * terminals, and standard EditTexts:
+     * - If selected text exists, deletes it cleanly (`KEYCODE_DEL` on raw-key targets, or
+     *   `commitText("", 1)` with `KEYCODE_DEL` fallback on standard editors).
+     * - For WebView/browser inputs, password fields, `TYPE_CLASS_NUMBER`/`TYPE_CLASS_PHONE`,
+     *   OTP fields, and terminals/`TYPE_NULL`: ALWAYS dispatches hardware `KEYCODE_DEL` events
+     *   via `sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)` (with `ic.sendKeyEvent` fallback).
+     * - For standard text fields: verifies whether `deleteSurroundingText(1, 0)` actually deleted
+     *   the character; if it returned `false` or left text/cursor unchanged, immediately dispatches
+     *   raw `KeyEvent(ACTION_DOWN, KEYCODE_DEL)` + `KeyEvent(ACTION_UP, KEYCODE_DEL)`.
      */
     private fun performSmartBackspace(ic: android.view.inputmethod.InputConnection) {
+        val info = currentInputEditorInfo
+        val isOtp = isCurrentFieldStrictlyOtp(info)
+        val alwaysUseRawDelete = SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+            inputType = info?.inputType ?: 0,
+            packageName = info?.packageName,
+            isOtpField = isOtp
+        )
+
         val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
         if (!selected.isNullOrEmpty()) {
-            val cleared = runCatching { ic.commitText("", 1) }.getOrDefault(false)
-            if (!cleared) {
-                dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+            if (alwaysUseRawDelete) {
+                dispatchBackspaceKeyEvents(ic)
+            } else {
+                val cleared = runCatching { ic.commitText("", 1) }.getOrDefault(false)
+                if (!cleared) {
+                    dispatchBackspaceKeyEvents(ic)
+                }
             }
             shadowCurrentWord.clear()
             return
         }
 
-        val info = currentInputEditorInfo
-        val isTerminalOrNull = SmartEnterAction.isTerminalPackage(info?.packageName) ||
-            (info?.inputType ?: 0) == SmartEnterAction.TYPE_NULL
-        val before = runCatching { ic.getTextBeforeCursor(4, 0)?.toString() }.getOrNull()
-
-        if (isTerminalOrNull || before.isNullOrEmpty()) {
-            dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+        if (alwaysUseRawDelete) {
+            dispatchBackspaceKeyEvents(ic)
         } else {
-            val deleted = runCatching { ic.deleteSurroundingText(1, 0) }.getOrDefault(false)
-            if (!deleted) {
-                dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+            val before = runCatching { ic.getTextBeforeCursor(256, 0)?.toString() }.getOrNull()
+            if (before.isNullOrEmpty()) {
+                dispatchBackspaceKeyEvents(ic)
+            } else {
+                val extractedBefore = runCatching {
+                    ic.getExtractedText(ExtractedTextRequest(), 0)
+                }.getOrNull()
+                val deleted = runCatching { ic.deleteSurroundingText(1, 0) }.getOrDefault(false)
+                val textChanged = if (!deleted) {
+                    false
+                } else if (extractedBefore != null) {
+                    val extractedAfter = runCatching {
+                        ic.getExtractedText(ExtractedTextRequest(), 0)
+                    }.getOrNull()
+                    extractedAfter == null ||
+                        extractedAfter.text.length != extractedBefore.text.length ||
+                        extractedAfter.selectionStart != extractedBefore.selectionStart
+                } else {
+                    val after = runCatching { ic.getTextBeforeCursor(256, 0)?.toString() }.getOrNull()
+                    after == null || after != before || before.length >= 256
+                }
+                if (!textChanged) {
+                    dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+                }
             }
         }
+
         if (shadowCurrentWord.isNotEmpty()) {
             shadowCurrentWord.deleteCharAt(shadowCurrentWord.length - 1)
+        }
+    }
+
+    /**
+     * Primary Backspace key-event dispatcher using `InputMethodService.sendDownUpKeyEvents`
+     * with direct `InputConnection.sendKeyEvent(ACTION_DOWN/ACTION_UP)` fallback.
+     */
+    private fun dispatchBackspaceKeyEvents(ic: android.view.inputmethod.InputConnection) {
+        val sentViaService = runCatching {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            true
+        }.getOrDefault(false)
+        if (!sentViaService) {
+            dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
         }
     }
 
@@ -1789,12 +1838,37 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         ic: android.view.inputmethod.InputConnection,
         keyCode: Int
     ): Boolean {
-        val now = android.os.SystemClock.uptimeMillis()
+        val downTime = android.os.SystemClock.uptimeMillis()
+        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
         val downOk = runCatching {
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0))
+            ic.sendKeyEvent(
+                KeyEvent(
+                    downTime,
+                    downTime,
+                    KeyEvent.ACTION_DOWN,
+                    keyCode,
+                    0,
+                    0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    flags
+                )
+            )
         }.getOrDefault(false)
         val upOk = runCatching {
-            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, 0))
+            ic.sendKeyEvent(
+                KeyEvent(
+                    downTime,
+                    android.os.SystemClock.uptimeMillis(),
+                    KeyEvent.ACTION_UP,
+                    keyCode,
+                    0,
+                    0,
+                    android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    flags
+                )
+            )
         }.getOrDefault(false)
         if (downOk && upOk) return true
         return runCatching {
@@ -1833,11 +1907,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
         if (before.isEmpty()) {
             if (shadowCurrentWord.isNotEmpty()) {
-                ic.deleteSurroundingText(shadowCurrentWord.length, 0)
+                val deleted = runCatching {
+                    ic.deleteSurroundingText(shadowCurrentWord.length, 0)
+                }.getOrDefault(false)
+                if (!deleted) {
+                    dispatchBackspaceKeyEvents(ic)
+                }
                 shadowCurrentWord.clear()
-                feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
-                refreshSuggestionsUI()
+            } else {
+                dispatchBackspaceKeyEvents(ic)
             }
+            feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
+            refreshSuggestionsUI()
             return
         }
         var deleteCount = 0
@@ -1851,7 +1932,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             idx--
         }
         if (deleteCount > 0) {
-            ic.deleteSurroundingText(deleteCount, 0)
+            val deleted = runCatching { ic.deleteSurroundingText(deleteCount, 0) }.getOrDefault(false)
+            if (!deleted) {
+                dispatchBackspaceKeyEvents(ic)
+            }
             shadowCurrentWord.clear()
             feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
             refreshSuggestionsUI()
@@ -2895,8 +2979,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 } else if (translateInputBuffer.isNotEmpty()) {
                     translateInputBuffer.deleteCharAt(translateInputBuffer.length - 1)
                 } else {
-                    // Forward backspace to host app when translate input is empty
-                    currentInputConnection?.deleteSurroundingText(1, 0)
+                    // Forward backspace cleanly to host app (including Chrome/WebView/OTP boxes)
+                    currentInputConnection?.let { performSmartBackspace(it) }
                     return true
                 }
                 refreshTranslateBarUi()

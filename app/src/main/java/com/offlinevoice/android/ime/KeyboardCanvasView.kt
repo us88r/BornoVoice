@@ -106,10 +106,16 @@ class KeyboardCanvasView(
     private val backspaceRepeatRunnable = object : Runnable {
         override fun run() {
             val key = activeKey
-            if (key != null && key.spec.action is KeyAction.Backspace && !gestureConsumed) {
+            if (key != null &&
+                key.spec.action is KeyAction.Backspace &&
+                !gestureConsumed &&
+                isAttachedToWindow &&
+                visibility == VISIBLE
+            ) {
+                longPressTriggered = true
                 listener.onKeyAction(KeyAction.Backspace, isLongPress = true)
                 listener.onKeyPressedFeedback(KeyAction.Backspace)
-                handler.postDelayed(this, 75L)
+                handler.postDelayed(this, 60L)
             }
         }
     }
@@ -236,6 +242,17 @@ class KeyboardCanvasView(
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         handler.removeCallbacksAndMessages(null)
+        resetTouchState()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility != VISIBLE) {
+            handler.removeCallbacks(longPressRunnable)
+            handler.removeCallbacks(backspaceRepeatRunnable)
+            resetTouchState()
+            invalidate()
+        }
     }
 
     private fun rebuildRows() {
@@ -735,7 +752,7 @@ class KeyboardCanvasView(
                 if (longPressTriggered && longPressOptions.isNotEmpty()) {
                     val chosen = longPressOptions.getOrElse(longPressSelectedIdx) { longPressOptions.first() }
                     listener.onKeyAction(KeyAction.Text(chosen), isLongPress = true)
-                } else if (key != null && !gestureConsumed) {
+                } else if (key != null && !gestureConsumed && !longPressTriggered) {
                     listener.onKeyAction(key.spec.action, isLongPress = false)
                 }
 

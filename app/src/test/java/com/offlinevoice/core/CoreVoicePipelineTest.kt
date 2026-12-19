@@ -22,6 +22,7 @@ import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.OtpDetector
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.SmartBackspacePolicy
 import com.offlinevoice.core.keyboard.SmartEnterAction
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.SuggestionsBackupData
@@ -918,5 +919,78 @@ class CoreVoicePipelineTest {
         assertTrue(search.shouldSubmitAction)
         assertFalse(search.preferRawEnterKey)
     }
+
+    @Test
+    fun smartBackspacePolicyTargetsBrowsersOtpPasswordsAndNumbers() {
+        // Chrome / WebView / web-flagged inputs always require raw KEYCODE_DEL
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_TEXT,
+                packageName = "com.android.chrome",
+                isOtpField = false
+            )
+        )
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_TEXT or SmartBackspacePolicy.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT,
+                packageName = "com.example.hostapp",
+                isOtpField = false
+            )
+        )
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_TEXT or SmartBackspacePolicy.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                packageName = "com.sec.android.app.sbrowser",
+                isOtpField = false
+            )
+        )
+
+        // Password, number, phone, OTP, and terminal inputs always require raw KEYCODE_DEL
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_TEXT or SmartBackspacePolicy.TYPE_TEXT_VARIATION_PASSWORD,
+                packageName = "com.example.app",
+                isOtpField = false
+            )
+        )
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_NUMBER,
+                packageName = "com.example.app",
+                isOtpField = false
+            )
+        )
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_PHONE,
+                packageName = "com.example.app",
+                isOtpField = false
+            )
+        )
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_TEXT,
+                packageName = "com.example.app",
+                isOtpField = true
+            )
+        )
+        assertTrue(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_NULL,
+                packageName = "com.termux",
+                isOtpField = false
+            )
+        )
+
+        // Normal native text field uses verified deleteSurroundingText + KEYCODE_DEL fallback
+        assertFalse(
+            SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+                inputType = SmartBackspacePolicy.TYPE_CLASS_TEXT,
+                packageName = "com.whatsapp",
+                isOtpField = false
+            )
+        )
+    }
 }
+
 
