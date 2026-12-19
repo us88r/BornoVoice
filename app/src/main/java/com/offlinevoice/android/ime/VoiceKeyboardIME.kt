@@ -1567,11 +1567,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
      */
     private fun performSmartBackspace(ic: android.view.inputmethod.InputConnection) {
         val info = currentInputEditorInfo
-        val isOtp = isCurrentFieldStrictlyOtp(info)
+        val isOtpOrNumeric = isCurrentFieldStrictlyOtp(info) ||
+            currentLayer == KeyboardLayer.NUMBER_PAD ||
+            isCurrentFieldNumericOrOtp()
         val alwaysUseRawDelete = SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
             inputType = info?.inputType ?: 0,
             packageName = info?.packageName,
-            isOtpField = isOtp
+            isOtpField = isOtpOrNumeric
         )
 
         val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
@@ -1740,9 +1742,17 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             refreshSuggestionsUI()
             return
         }
+        val info = currentInputEditorInfo
+        val alwaysUseRawDelete = SmartBackspacePolicy.shouldAlwaysUseRawDeleteKey(
+            inputType = info?.inputType ?: 0,
+            packageName = info?.packageName,
+            isOtpField = isCurrentFieldStrictlyOtp(info) ||
+                currentLayer == KeyboardLayer.NUMBER_PAD ||
+                isCurrentFieldNumericOrOtp()
+        )
         val before = ic.getTextBeforeCursor(48, 0)?.toString().orEmpty()
         if (before.isEmpty()) {
-            if (shadowCurrentWord.isNotEmpty()) {
+            if (!alwaysUseRawDelete && shadowCurrentWord.isNotEmpty()) {
                 val deleted = runCatching {
                     ic.deleteSurroundingText(shadowCurrentWord.length, 0)
                 }.getOrDefault(false)
@@ -1752,6 +1762,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 shadowCurrentWord.clear()
             } else {
                 dispatchBackspaceKeyEvents(ic)
+                shadowCurrentWord.clear()
             }
             feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
             refreshSuggestionsUI()
@@ -1768,9 +1779,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             idx--
         }
         if (deleteCount > 0) {
-            val deleted = runCatching { ic.deleteSurroundingText(deleteCount, 0) }.getOrDefault(false)
-            if (!deleted) {
-                dispatchBackspaceKeyEvents(ic)
+            if (alwaysUseRawDelete) {
+                repeat(deleteCount.coerceAtMost(24)) {
+                    dispatchBackspaceKeyEvents(ic)
+                }
+            } else {
+                val deleted = runCatching { ic.deleteSurroundingText(deleteCount, 0) }.getOrDefault(false)
+                val after = runCatching { ic.getTextBeforeCursor(48, 0)?.toString().orEmpty() }.getOrDefault(before)
+                if (!deleted || after == before) {
+                    repeat(deleteCount.coerceAtMost(24)) {
+                        dispatchBackspaceKeyEvents(ic)
+                    }
+                }
             }
             shadowCurrentWord.clear()
             feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
@@ -2924,14 +2944,22 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun renderActiveBodyPanel() {
         val container = BornoVoiceApplication.container(this)
-        bodyContainer.removeAllViews()
         refreshSuggestionsUI()
 
-        when (activePanel) {
-            ActivePanel.KEYBOARD -> {
+        if (activePanel == ActivePanel.KEYBOARD) {
+            // Keep keyboardCanvasView attached if already showing so long-press Backspace repeat
+            // is NOT interrupted when focus jumps between split OTP boxes (onStartInputView).
+            if (bodyContainer.childCount != 1 || bodyContainer.getChildAt(0) !== keyboardCanvasView) {
+                bodyContainer.removeAllViews()
                 bodyContainer.addView(keyboardCanvasView)
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
             }
+            keyboardCanvasView.applyState(currentSettings, currentLayer)
+            return
+        }
+
+        bodyContainer.removeAllViews()
+        when (activePanel) {
+            ActivePanel.KEYBOARD -> Unit
 
             ActivePanel.TOOLS -> {
                 val isResizeCustom = currentSettings.hasCustomResizeOrMove

@@ -224,6 +224,11 @@ class KeyboardCanvasView(
             computeKeyBounds(width, height)
         }
 
+        val held = activeKey
+        if (held != null && held.spec.action is KeyAction.Backspace) {
+            activeKey = keyBounds.firstOrNull { it.spec.action is KeyAction.Backspace } ?: held
+        }
+
         handler.removeCallbacks(rgbTicker)
         if (theme.surfaceStyle == ThemeSurfaceStyle.RGB_ANIMATED) {
             handler.post(rgbTicker)
