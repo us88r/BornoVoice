@@ -1,9 +1,11 @@
 package com.offlinevoice.core
 
 import com.offlinevoice.android.data.BornoVoiceDataBackupManager
+import com.offlinevoice.core.keyboard.AddCustomWordResult
 import com.offlinevoice.core.keyboard.BornoVoiceBackupPayload
 import com.offlinevoice.core.keyboard.ClipboardBackupData
 import com.offlinevoice.core.keyboard.ClipboardItem
+import com.offlinevoice.core.keyboard.CustomWordPolicy
 import com.offlinevoice.core.keyboard.DataFolderBackupCodecs
 import com.offlinevoice.core.keyboard.EmojiCatalog
 import com.offlinevoice.core.keyboard.EmojiSkinTone
@@ -981,4 +983,57 @@ class CoreVoicePipelineTest {
         assertEquals(12, decodedSug.words["BornoVoice"])
         assertEquals(setOf("typo"), decodedSug.deletedWords)
     }
+
+    @Test
+    fun customWordPolicyBlocksDuplicatesWithoutIncrementingTotalCount() {
+        val existing = linkedMapOf(
+            "BornoVoice" to 5,
+            "Good morning" to 3,
+            "বাংলাদেশ" to 8
+        )
+
+        // Case-insensitive exact duplicate blocked; total count remains 3
+        val ciDup = CustomWordPolicy.evaluateAdd(existing, "bornovoice", caseSensitive = false)
+        assertTrue(ciDup is AddCustomWordResult.Duplicate)
+        assertEquals("BornoVoice", (ciDup as AddCustomWordResult.Duplicate).existingWord)
+        assertEquals(5, ciDup.existingFrequency)
+        assertEquals(3, ciDup.totalCount)
+
+        // Punctuation & extra whitespace normalized before duplicate check
+        val phraseDup = CustomWordPolicy.evaluateAdd(existing, "  \"good   morning!\" ", caseSensitive = false)
+        assertTrue(phraseDup is AddCustomWordResult.Duplicate)
+        assertEquals("Good morning", (phraseDup as AddCustomWordResult.Duplicate).existingWord)
+        assertEquals(3, phraseDup.totalCount)
+
+        // Unicode/Bengali duplicate blocked
+        val bnDup = CustomWordPolicy.evaluateAdd(existing, "বাংলাদেশ।", caseSensitive = false)
+        assertTrue(bnDup is AddCustomWordResult.Duplicate)
+        assertEquals("বাংলাদেশ", (bnDup as AddCustomWordResult.Duplicate).existingWord)
+
+        // Case-sensitive mode allows different casing, blocks exact match
+        val csAllowed = CustomWordPolicy.evaluateAdd(existing, "bornovoice", caseSensitive = true)
+        assertTrue(csAllowed is AddCustomWordResult.Added)
+        assertEquals(4, (csAllowed as AddCustomWordResult.Added).totalCount)
+        val csBlocked = CustomWordPolicy.evaluateAdd(existing, "BornoVoice", caseSensitive = true)
+        assertTrue(csBlocked is AddCustomWordResult.Duplicate)
+
+        // Brand-new custom phrase is allowed and increments total count to 4
+        val added = CustomWordPolicy.evaluateAdd(existing, "Thank you", caseSensitive = false)
+        assertTrue(added is AddCustomWordResult.Added)
+        assertEquals("Thank you", (added as AddCustomWordResult.Added).word)
+        assertEquals(4, added.totalCount)
+
+        // Empty / oversized entries rejected
+        assertTrue(CustomWordPolicy.evaluateAdd(existing, "   ") is AddCustomWordResult.Invalid)
+        assertTrue(CustomWordPolicy.evaluateAdd(existing, "a".repeat(65)) is AddCustomWordResult.Invalid)
+
+        // Deduplicate collapses existing case/whitespace duplicates and keeps highest frequency
+        val deduped = CustomWordPolicy.deduplicate(
+            mapOf("Hello" to 2, "hello" to 7, "Good  day" to 3, "good day" to 1)
+        )
+        assertEquals(2, deduped.size)
+        assertEquals(7, deduped["Hello"])
+        assertEquals(3, deduped["Good day"])
+    }
 }
+

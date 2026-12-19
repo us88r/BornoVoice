@@ -397,7 +397,10 @@ private fun BornoVoiceRoot(
                                 onImportJsonFile = {
                                     importSuggestionsJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
-                                onNavigateBack = viewModel::navigateBackFromSettingsSection
+                                onNavigateBack = viewModel::navigateBackFromSettingsSection,
+                                customWordFeedback = uiState.customWordFeedback,
+                                customWordFeedbackIsError = uiState.customWordFeedbackIsError,
+                                onClearCustomWordFeedback = viewModel::clearCustomWordFeedback
                             )
                         }
 

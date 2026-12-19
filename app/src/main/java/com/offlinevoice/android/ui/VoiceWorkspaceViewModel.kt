@@ -12,6 +12,7 @@ import com.offlinevoice.android.voice.AndroidSpeechRecognizerController
 import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
 import com.offlinevoice.core.VoiceSettings
+import com.offlinevoice.core.keyboard.AddCustomWordResult
 import com.offlinevoice.core.keyboard.ClipboardItem
 import com.offlinevoice.core.keyboard.KeyCornerStyle
 import com.offlinevoice.core.keyboard.KeyboardHeightPreset
@@ -69,6 +70,8 @@ data class VoiceWorkspaceUiState(
     val isSuggestionBackupBusy: Boolean = false,
     val suggestionBackupMessage: String? = null,
     val suggestionBackupSucceeded: Boolean = true,
+    val customWordFeedback: String? = null,
+    val customWordFeedbackIsError: Boolean = false,
     val feedbackBanner: String? = null
 )
 
@@ -520,9 +523,40 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
     // Learned Suggestions & Dedicated BornoVoice/Suggestion/ JSON Backup
     // -------------------------------------------------------------------------
 
+    fun clearCustomWordFeedback() {
+        _uiState.update { it.copy(customWordFeedback = null, customWordFeedbackIsError = false) }
+    }
+
     fun addOrUpdateLearnedWord(word: String) {
-        if (container.userDictionary.addOrUpdateWord(word)) {
-            container.dataBackupManager.triggerSuggestionSaveAsync()
+        when (val result = container.userDictionary.addCustomWord(word)) {
+            is AddCustomWordResult.Added -> {
+                val words = container.userDictionary.words.value
+                container.dataBackupManager.triggerSuggestionSaveAsync()
+                _uiState.update {
+                    it.copy(
+                        learnedWords = words,
+                        customDictionaryCount = words.size,
+                        customWordFeedback = "Added \"${result.word}\".",
+                        customWordFeedbackIsError = false
+                    )
+                }
+            }
+            is AddCustomWordResult.Duplicate -> {
+                _uiState.update {
+                    it.copy(
+                        customWordFeedback = "\"${result.existingWord}\" already exists (Used ${result.existingFrequency}×). Duplicate blocked.",
+                        customWordFeedbackIsError = true
+                    )
+                }
+            }
+            is AddCustomWordResult.Invalid -> {
+                _uiState.update {
+                    it.copy(
+                        customWordFeedback = result.reason,
+                        customWordFeedbackIsError = true
+                    )
+                }
+            }
         }
     }
 

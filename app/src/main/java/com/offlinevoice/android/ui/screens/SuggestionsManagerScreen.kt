@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.offlinevoice.core.keyboard.CustomWordPolicy
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,7 +73,10 @@ fun SuggestionsManagerScreen(
     onSaveBackupNow: () -> Unit,
     onRestoreFromFolder: () -> Unit,
     onImportJsonFile: () -> Unit,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    customWordFeedback: String? = null,
+    customWordFeedbackIsError: Boolean = false,
+    onClearCustomWordFeedback: () -> Unit = {}
 ) {
     BackHandler(onBack = onNavigateBack)
 
@@ -80,6 +84,11 @@ fun SuggestionsManagerScreen(
     var searchQuery by remember { mutableStateOf("") }
     var editingWord by remember { mutableStateOf<String?>(null) }
     var editBuffer by remember { mutableStateOf("") }
+
+    val liveDuplicateKey = remember(learnedWords, newWordInput) {
+        if (newWordInput.isBlank()) null
+        else CustomWordPolicy.findDuplicateKey(learnedWords, newWordInput)
+    }
 
     val sortedEntries = remember(learnedWords, searchQuery) {
         val q = searchQuery.trim()
@@ -272,35 +281,70 @@ fun SuggestionsManagerScreen(
 
             // Quick add custom word
             item {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = newWordInput,
-                        onValueChange = { newWordInput = it },
-                        singleLine = true,
-                        placeholder = { Text("Add custom word (English / বাংলা)…") },
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("manual_word_input")
-                    )
-                    Button(
-                        onClick = {
-                            if (newWordInput.isNotBlank()) {
-                                onAddWord(newWordInput.trim())
-                                newWordInput = ""
-                            }
-                        },
-                        enabled = newWordInput.isNotBlank(),
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("add_manual_word_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add word")
+                        OutlinedTextField(
+                            value = newWordInput,
+                            onValueChange = {
+                                newWordInput = it
+                                if (customWordFeedback != null) {
+                                    onClearCustomWordFeedback()
+                                }
+                            },
+                            singleLine = true,
+                            isError = liveDuplicateKey != null,
+                            placeholder = { Text("Add custom word (English / বাংলা)…") },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("manual_word_input")
+                        )
+                        Button(
+                            onClick = {
+                                val candidate = newWordInput.trim()
+                                if (candidate.isNotEmpty()) {
+                                    onAddWord(candidate)
+                                    if (liveDuplicateKey == null) {
+                                        newWordInput = ""
+                                    }
+                                }
+                            },
+                            enabled = newWordInput.isNotBlank(),
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("add_manual_word_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = "Add word")
+                        }
+                    }
+
+                    val inlineNotice = when {
+                        liveDuplicateKey != null -> "\"$liveDuplicateKey\" already exists (duplicate blocked)."
+                        !customWordFeedback.isNullOrBlank() -> customWordFeedback
+                        else -> null
+                    }
+                    val noticeIsError = liveDuplicateKey != null || customWordFeedbackIsError
+                    if (inlineNotice != null) {
+                        Text(
+                            text = inlineNotice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (noticeIsError) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .testTag("duplicate_word_warning")
+                        )
                     }
                 }
             }

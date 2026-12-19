@@ -2,6 +2,8 @@ package com.offlinevoice.android.data
 
 import android.content.Context
 import android.util.Log
+import com.offlinevoice.core.keyboard.AddCustomWordResult
+import com.offlinevoice.core.keyboard.CustomWordPolicy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,39 +32,72 @@ class UserDictionaryStore(context: Context) {
     private val _deletedWords = MutableStateFlow(loadDeletedWordsFromDisk())
     val deletedWords: StateFlow<Set<String>> = _deletedWords.asStateFlow()
 
-    fun learnWord(rawWord: String) {
-        val word = sanitizeWord(rawWord)
-        if (word.length < 2 || word.length > 64) return
+    fun learnWord(rawWord: String, caseSensitive: Boolean = false) {
+        val word = CustomWordPolicy.sanitize(rawWord)
+        if (word.length < 2 || word.length > CustomWordPolicy.MAX_WORD_LENGTH) return
 
         synchronized(this) {
             val next = LinkedHashMap(_words.value)
-            val existingKey = next.keys.firstOrNull { sameWord(it, word) }
+            val existingKey = next.keys.firstOrNull {
+                CustomWordPolicy.sameWord(it, word, caseSensitive = caseSensitive)
+            }
             val prevCount = existingKey?.let { next.remove(it) } ?: 0
             next[existingKey ?: word] = prevCount + 1
 
             val nextDeleted = _deletedWords.value.toMutableSet()
-            nextDeleted.removeAll { sameWord(it, word) }
+            nextDeleted.removeAll { CustomWordPolicy.sameWord(it, word, caseSensitive = caseSensitive) }
 
             persist(trimToLimit(next), nextDeleted)
         }
     }
 
-    fun addOrUpdateWord(rawWord: String, frequency: Int = 2): Boolean {
-        val word = sanitizeWord(rawWord)
-        if (word.isEmpty() || word.length > 64) return false
+    fun findExistingWord(rawWord: String, caseSensitive: Boolean = false): String? {
+        return CustomWordPolicy.findDuplicateKey(_words.value, rawWord, caseSensitive = caseSensitive)
+    }
 
+    /**
+     * Adds a custom word/phrase only if no matching entry already exists.
+     * When a duplicate is detected, no duplicate row is created and the total word count is NOT incremented.
+     */
+    fun addCustomWord(
+        rawWord: String,
+        frequency: Int = 2,
+        caseSensitive: Boolean = false
+    ): AddCustomWordResult {
         synchronized(this) {
+            val evaluation = CustomWordPolicy.evaluateAdd(
+                existingWords = _words.value,
+                rawWord = rawWord,
+                frequency = frequency,
+                caseSensitive = caseSensitive
+            )
+            if (evaluation !is AddCustomWordResult.Added) {
+                return evaluation
+            }
+
             val next = LinkedHashMap(_words.value)
-            val existingKey = next.keys.firstOrNull { sameWord(it, word) }
-            val existingFreq = existingKey?.let { next.remove(it) } ?: 0
-            next[word] = maxOf(existingFreq, frequency.coerceAtLeast(1))
+            next[evaluation.word] = evaluation.frequency
 
             val nextDeleted = _deletedWords.value.toMutableSet()
-            nextDeleted.removeAll { sameWord(it, word) }
+            nextDeleted.removeAll {
+                CustomWordPolicy.sameWord(it, evaluation.word, caseSensitive = caseSensitive)
+            }
 
-            persist(trimToLimit(next), nextDeleted)
-            return true
+            val trimmed = trimToLimit(next)
+            persist(trimmed, nextDeleted)
+            return evaluation.copy(totalCount = trimmed.size)
         }
+    }
+
+    /**
+     * Convenience wrapper returning `true` only when a brand-new word was added (never for duplicates).
+     */
+    fun addOrUpdateWord(
+        rawWord: String,
+        frequency: Int = 2,
+        caseSensitive: Boolean = false
+    ): Boolean {
+        return addCustomWord(rawWord, frequency, caseSensitive) is AddCustomWordResult.Added
     }
 
     /**
@@ -75,7 +110,7 @@ class UserDictionaryStore(context: Context) {
 
         synchronized(this) {
             val next = LinkedHashMap(_words.value)
-            val toRemove = next.keys.filter { sameWord(it, target) }
+            val toRemove = next.keys.filter { CustomWordPolicy.sameWord(it, target) }
             toRemove.forEach { next.remove(it) }
 
             val nextDeleted = LinkedHashSet(_deletedWords.value)
@@ -87,27 +122,34 @@ class UserDictionaryStore(context: Context) {
 
     /**
      * Replaces [oldWord] with [newWord] in the learned dictionary while preserving frequency
-     * and suppressing [oldWord] if it differs from [newWord].
+     * and suppressing [oldWord] if it differs from [newWord]. Merges instead of creating duplicates
+     * if [newWord] already exists.
      */
-    fun editWord(oldWord: String, newWord: String): Boolean {
+    fun editWord(oldWord: String, newWord: String, caseSensitive: Boolean = false): Boolean {
         val oldClean = oldWord.trim()
-        val newClean = sanitizeWord(newWord)
-        if (oldClean.isEmpty() || newClean.isEmpty() || newClean.length > 64) return false
+        val newClean = CustomWordPolicy.sanitize(newWord)
+        if (oldClean.isEmpty() || newClean.isEmpty() || newClean.length > CustomWordPolicy.MAX_WORD_LENGTH) {
+            return false
+        }
 
         synchronized(this) {
             val next = LinkedHashMap(_words.value)
-            val matchedKeys = next.keys.filter { sameWord(it, oldClean) }
+            val matchedKeys = next.keys.filter {
+                CustomWordPolicy.sameWord(it, oldClean, caseSensitive = caseSensitive)
+            }
             var preservedFreq = 2
             matchedKeys.forEach { k ->
                 preservedFreq = maxOf(preservedFreq, next.remove(k) ?: 2)
             }
-            val existingNewKey = next.keys.firstOrNull { sameWord(it, newClean) }
+            val existingNewKey = next.keys.firstOrNull {
+                CustomWordPolicy.sameWord(it, newClean, caseSensitive = caseSensitive)
+            }
             val existingNewFreq = existingNewKey?.let { next.remove(it) } ?: 0
             next[newClean] = maxOf(preservedFreq, existingNewFreq, 2)
 
             val nextDeleted = LinkedHashSet(_deletedWords.value)
-            nextDeleted.removeAll { sameWord(it, newClean) }
-            if (!sameWord(oldClean, newClean)) {
+            nextDeleted.removeAll { CustomWordPolicy.sameWord(it, newClean, caseSensitive = caseSensitive) }
+            if (!CustomWordPolicy.sameWord(oldClean, newClean, caseSensitive = caseSensitive)) {
                 nextDeleted.add(normalizeBlockKey(oldClean))
             }
 
@@ -122,18 +164,12 @@ class UserDictionaryStore(context: Context) {
         syncDisk: Boolean = true
     ) {
         synchronized(this) {
-            val sanitized = LinkedHashMap<String, Int>()
-            for ((k, v) in entries) {
-                val word = k.trim()
-                if (word.length in 1..64) {
-                    sanitized[word] = v.coerceAtLeast(1)
-                }
-            }
+            val deduplicated = CustomWordPolicy.deduplicate(entries)
             val cleanDeleted = restoredDeletedWords
                 .map { normalizeBlockKey(it) }
                 .filter { it.isNotEmpty() }
                 .toSet()
-            persist(trimToLimit(sanitized), cleanDeleted, syncDisk = syncDisk)
+            persist(trimToLimit(deduplicated), cleanDeleted, syncDisk = syncDisk)
         }
     }
 
@@ -145,9 +181,9 @@ class UserDictionaryStore(context: Context) {
         synchronized(this) {
             val merged = LinkedHashMap(_words.value)
             for ((k, v) in entries) {
-                val word = k.trim()
-                if (word.length !in 1..64) continue
-                val existingKey = merged.keys.firstOrNull { sameWord(it, word) }
+                val word = CustomWordPolicy.sanitize(k)
+                if (word.isEmpty() || word.length > CustomWordPolicy.MAX_WORD_LENGTH) continue
+                val existingKey = merged.keys.firstOrNull { CustomWordPolicy.sameWord(it, word) }
                 val existingFreq = existingKey?.let { merged[it] } ?: 0
                 val targetKey = existingKey ?: word
                 merged[targetKey] = maxOf(existingFreq, v.coerceAtLeast(1))
@@ -155,12 +191,12 @@ class UserDictionaryStore(context: Context) {
             val cleanDeleted = LinkedHashSet(_deletedWords.value)
             restoredDeletedWords.forEach { w ->
                 val norm = normalizeBlockKey(w)
-                if (norm.isNotEmpty() && merged.keys.none { sameWord(it, norm) }) {
+                if (norm.isNotEmpty() && merged.keys.none { CustomWordPolicy.sameWord(it, norm) }) {
                     cleanDeleted.add(norm)
                 }
             }
             // Any word explicitly present in the merged map should not stay blocked in deletedWords
-            cleanDeleted.removeAll { blocked -> merged.keys.any { sameWord(it, blocked) } }
+            cleanDeleted.removeAll { blocked -> merged.keys.any { CustomWordPolicy.sameWord(it, blocked) } }
             persist(trimToLimit(merged), cleanDeleted, syncDisk = syncDisk)
         }
     }
@@ -171,31 +207,9 @@ class UserDictionaryStore(context: Context) {
         }
     }
 
-    /**
-     * Preserves digits, phone numbers (+880...), dates (1998-05-14), emails, and leading symbols
-     * (@, #, $) while trimming only outer quotes/sentence punctuation.
-     */
-    private fun sanitizeWord(raw: String): String {
-        val trimmed = raw.trim()
-            .trimStart { ch -> ch in "\"'([{“‘" }
-            .trimEnd { ch -> ch in ",;!?\"')]}।—…“’" }
-        // Trim a single trailing full-stop only if it isn't a numeric decimal/IP or ellipsis
-        return if (trimmed.length >= 2 && trimmed.endsWith('.') && trimmed.count { it == '.' } == 1 && !trimmed.first().isDigit()) {
-            trimmed.dropLast(1)
-        } else {
-            trimmed
-        }
-    }
-
     private fun normalizeBlockKey(word: String): String {
-        val trimmed = word.trim()
+        val trimmed = CustomWordPolicy.sanitize(word)
         return if (trimmed.all { it.code < 128 }) trimmed.lowercase() else trimmed
-    }
-
-    private fun sameWord(a: String, b: String): Boolean {
-        val aAscii = a.all { it.code < 128 }
-        val bAscii = b.all { it.code < 128 }
-        return if (aAscii && bAscii) a.equals(b, ignoreCase = true) else a == b
     }
 
     private fun trimToLimit(map: Map<String, Int>): Map<String, Int> {
@@ -231,14 +245,14 @@ class UserDictionaryStore(context: Context) {
         val raw = prefs.getString(KEY_WORDS_JSON, null) ?: return emptyMap()
         return try {
             val obj = JSONObject(raw)
-            val map = LinkedHashMap<String, Int>()
+            val rawMap = LinkedHashMap<String, Int>()
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
                 val freq = obj.optInt(k, 1).coerceAtLeast(1)
-                if (k.isNotBlank()) map[k] = freq
+                if (k.isNotBlank()) rawMap[k] = freq
             }
-            map
+            CustomWordPolicy.deduplicate(rawMap)
         } catch (e: Exception) {
             Log.w(TAG, "Failed parsing custom dictionary: ${e.message}")
             emptyMap()
