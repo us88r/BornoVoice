@@ -103,10 +103,31 @@ class ClipboardHistoryStore(context: Context) {
         }
     }
 
-    fun replaceAll(restoredItems: List<ClipboardItem>) {
+    fun replaceAll(restoredItems: List<ClipboardItem>, syncDisk: Boolean = true) {
         synchronized(this) {
             val sanitized = restoredItems.filter { it.text.isNotBlank() }
-            persist(sortAndTrim(sanitized))
+            persist(sortAndTrim(sanitized), syncDisk = syncDisk)
+        }
+    }
+
+    fun mergeAll(restoredItems: List<ClipboardItem>, syncDisk: Boolean = true) {
+        synchronized(this) {
+            val merged = LinkedHashMap<String, ClipboardItem>()
+            for (item in _items.value + restoredItems) {
+                val text = item.text.trim()
+                if (text.isEmpty()) continue
+                val existing = merged[text]
+                if (existing == null) {
+                    merged[text] = item.copy(text = text)
+                } else {
+                    merged[text] = existing.copy(
+                        id = if (existing.id.isNotBlank()) existing.id else item.id,
+                        timestampMs = maxOf(existing.timestampMs, item.timestampMs),
+                        isPinned = existing.isPinned || item.isPinned
+                    )
+                }
+            }
+            persist(sortAndTrim(merged.values.toList()), syncDisk = syncDisk)
         }
     }
 
@@ -117,7 +138,7 @@ class ClipboardHistoryStore(context: Context) {
         return pinned + unpinned.take(MAX_UNPINNED_ITEMS)
     }
 
-    private fun persist(list: List<ClipboardItem>) {
+    private fun persist(list: List<ClipboardItem>, syncDisk: Boolean = false) {
         _items.value = list
         val arr = JSONArray()
         for (item in list) {
@@ -128,7 +149,12 @@ class ClipboardHistoryStore(context: Context) {
             obj.put("pinned", item.isPinned)
             arr.put(obj)
         }
-        prefs.edit().putString(KEY_ITEMS, arr.toString()).apply()
+        val editor = prefs.edit().putString(KEY_ITEMS, arr.toString())
+        if (syncDisk) {
+            editor.commit()
+        } else {
+            editor.apply()
+        }
     }
 
     private fun loadFromDisk(): List<ClipboardItem> {

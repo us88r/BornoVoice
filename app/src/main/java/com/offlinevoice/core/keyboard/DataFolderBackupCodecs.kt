@@ -40,8 +40,28 @@ object DataFolderBackupCodecs {
         return sb.toString()
     }
 
+    /**
+     * Guards persisted backup files against accidental wipes (e.g., empty fresh-install state
+     * or stale smaller state overwriting a richer `/storage/emulated/0/BornoVoice/` JSON backup).
+     */
+    fun shouldWriteBackup(
+        newItemCount: Int,
+        existingItemCount: Int,
+        allowShrink: Boolean = false,
+        allowCreateEmpty: Boolean = false
+    ): Boolean {
+        if (newItemCount <= 0) {
+            return allowCreateEmpty && existingItemCount <= 0
+        }
+        if (!allowShrink && existingItemCount > newItemCount) {
+            return false
+        }
+        return true
+    }
+
     fun decodeClipboard(rawJson: String): ClipboardBackupData {
-        val root = SimpleJsonParser(rawJson).parseValue() as? Map<*, *>
+        val cleaned = stripBom(rawJson)
+        val root = SimpleJsonParser(cleaned).parseValue() as? Map<*, *>
             ?: throw IllegalArgumentException("Clipboard backup must be a JSON object.")
         val version = root.intOr("version", 1)
         val savedAtMs = root.longOr("savedAtMs", 0L)
@@ -80,7 +100,8 @@ object DataFolderBackupCodecs {
     }
 
     fun decodeSuggestions(rawJson: String): SuggestionsBackupData {
-        val root = SimpleJsonParser(rawJson).parseValue() as? Map<*, *>
+        val cleaned = stripBom(rawJson)
+        val root = SimpleJsonParser(cleaned).parseValue() as? Map<*, *>
             ?: throw IllegalArgumentException("Suggestions backup must be a JSON object.")
         val version = root.intOr("version", 1)
         val savedAtMs = root.longOr("savedAtMs", 0L)
@@ -105,6 +126,9 @@ object DataFolderBackupCodecs {
             deletedWords = deletedWords
         )
     }
+
+    private fun stripBom(raw: String): String =
+        if (raw.startsWith('\uFEFF')) raw.substring(1) else raw
 
     private fun quote(value: String): String {
         val sb = StringBuilder(value.length + 2)

@@ -110,8 +110,9 @@ object SystemStatusChecker {
     }
 
     fun isIgnoringBatteryOptimizations(context: Context): Boolean {
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
-        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
+        val appContext = context.applicationContext
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(appContext.packageName) }.getOrDefault(false)
     }
 
     fun hasSystemAutofillEnabled(context: Context): Boolean {
@@ -186,9 +187,10 @@ object SystemStatusChecker {
             Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
             Uri.parse("package:${context.packageName}")
         )
-        if (!startSafely(context, directIntent)) {
-            startSafely(context, Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-        }
+        if (startSafely(context, directIntent)) return
+        val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        if (startSafely(context, listIntent)) return
+        openAppDetailsSettings(context)
     }
 
     fun openAppDetailsSettings(context: Context) {
@@ -211,7 +213,9 @@ object SystemStatusChecker {
 
     private fun startSafely(context: Context, intent: Intent): Boolean {
         return runCatching {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (context !is android.app.Activity) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
             context.startActivity(intent)
             true
         }.getOrDefault(false)

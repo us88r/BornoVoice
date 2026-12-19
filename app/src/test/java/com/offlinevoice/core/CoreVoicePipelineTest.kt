@@ -915,6 +915,70 @@ class CoreVoicePipelineTest {
             )
         )
     }
+
+    @Test
+    fun backupOverwriteGuardProtectsExistingJsonFromEmptyOrStaleWrites() {
+        // Fresh install empty state must NEVER write empty skeleton or wipe existing backup
+        assertFalse(DataFolderBackupCodecs.shouldWriteBackup(newItemCount = 0, existingItemCount = 0))
+        assertFalse(DataFolderBackupCodecs.shouldWriteBackup(newItemCount = 0, existingItemCount = 42))
+        assertFalse(
+            DataFolderBackupCodecs.shouldWriteBackup(
+                newItemCount = 0,
+                existingItemCount = 42,
+                allowShrink = true,
+                allowCreateEmpty = true
+            )
+        )
+
+        // Background auto-save / reinstall sync must NOT shrink a richer existing backup
+        assertFalse(
+            DataFolderBackupCodecs.shouldWriteBackup(
+                newItemCount = 3,
+                existingItemCount = 42,
+                allowShrink = false
+            )
+        )
+
+        // Adding new items or matching count is allowed
+        assertTrue(DataFolderBackupCodecs.shouldWriteBackup(newItemCount = 42, existingItemCount = 42))
+        assertTrue(DataFolderBackupCodecs.shouldWriteBackup(newItemCount = 45, existingItemCount = 42))
+
+        // Explicit user save / delete (non-empty) is allowed to shrink
+        assertTrue(
+            DataFolderBackupCodecs.shouldWriteBackup(
+                newItemCount = 41,
+                existingItemCount = 42,
+                allowShrink = true
+            )
+        )
+    }
+
+    @Test
+    fun dataFolderCodecsStripUtf8BomAndRoundTripClipboardAndSuggestions() {
+        val clipPayload = ClipboardBackupData(
+            version = 1,
+            savedAtMs = 1735000000000L,
+            items = listOf(
+                ClipboardItem(id = "p1", text = "Pinned বাংলা note", timestampMs = 100L, isPinned = true),
+                ClipboardItem(id = "u1", text = "Recent item", timestampMs = 200L, isPinned = false)
+            )
+        )
+        val bomClipJson = "\uFEFF" + DataFolderBackupCodecs.encodeClipboard(clipPayload)
+        val decodedClips = DataFolderBackupCodecs.decodeClipboard(bomClipJson)
+        assertEquals(2, decodedClips.items.size)
+        assertEquals("Pinned বাংলা note", decodedClips.items.first().text)
+        assertTrue(decodedClips.items.first().isPinned)
+
+        val sugPayload = SuggestionsBackupData(
+            version = 1,
+            savedAtMs = 1735000000000L,
+            words = mapOf("BornoVoice" to 12, "বাংলাদেশ" to 8),
+            deletedWords = setOf("typo")
+        )
+        val bomSugJson = "\uFEFF" + DataFolderBackupCodecs.encodeSuggestions(sugPayload)
+        val decodedSug = DataFolderBackupCodecs.decodeSuggestions(bomSugJson)
+        assertEquals(2, decodedSug.words.size)
+        assertEquals(12, decodedSug.words["BornoVoice"])
+        assertEquals(setOf("typo"), decodedSug.deletedWords)
+    }
 }
-
-

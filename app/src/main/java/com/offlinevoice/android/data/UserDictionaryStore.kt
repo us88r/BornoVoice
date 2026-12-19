@@ -116,7 +116,11 @@ class UserDictionaryStore(context: Context) {
         }
     }
 
-    fun replaceAll(entries: Map<String, Int>, restoredDeletedWords: Set<String> = emptySet()) {
+    fun replaceAll(
+        entries: Map<String, Int>,
+        restoredDeletedWords: Set<String> = emptySet(),
+        syncDisk: Boolean = true
+    ) {
         synchronized(this) {
             val sanitized = LinkedHashMap<String, Int>()
             for ((k, v) in entries) {
@@ -129,7 +133,35 @@ class UserDictionaryStore(context: Context) {
                 .map { normalizeBlockKey(it) }
                 .filter { it.isNotEmpty() }
                 .toSet()
-            persist(trimToLimit(sanitized), cleanDeleted)
+            persist(trimToLimit(sanitized), cleanDeleted, syncDisk = syncDisk)
+        }
+    }
+
+    fun mergeAll(
+        entries: Map<String, Int>,
+        restoredDeletedWords: Set<String> = emptySet(),
+        syncDisk: Boolean = true
+    ) {
+        synchronized(this) {
+            val merged = LinkedHashMap(_words.value)
+            for ((k, v) in entries) {
+                val word = k.trim()
+                if (word.length !in 1..64) continue
+                val existingKey = merged.keys.firstOrNull { sameWord(it, word) }
+                val existingFreq = existingKey?.let { merged[it] } ?: 0
+                val targetKey = existingKey ?: word
+                merged[targetKey] = maxOf(existingFreq, v.coerceAtLeast(1))
+            }
+            val cleanDeleted = LinkedHashSet(_deletedWords.value)
+            restoredDeletedWords.forEach { w ->
+                val norm = normalizeBlockKey(w)
+                if (norm.isNotEmpty() && merged.keys.none { sameWord(it, norm) }) {
+                    cleanDeleted.add(norm)
+                }
+            }
+            // Any word explicitly present in the merged map should not stay blocked in deletedWords
+            cleanDeleted.removeAll { blocked -> merged.keys.any { sameWord(it, blocked) } }
+            persist(trimToLimit(merged), cleanDeleted, syncDisk = syncDisk)
         }
     }
 
@@ -174,7 +206,7 @@ class UserDictionaryStore(context: Context) {
             .associate { it.key to it.value }
     }
 
-    private fun persist(map: Map<String, Int>, deleted: Set<String>) {
+    private fun persist(map: Map<String, Int>, deleted: Set<String>, syncDisk: Boolean = false) {
         _words.value = map
         _deletedWords.value = deleted
         val obj = JSONObject()
@@ -185,10 +217,14 @@ class UserDictionaryStore(context: Context) {
         for (w in deleted) {
             deletedArr.put(w)
         }
-        prefs.edit()
+        val editor = prefs.edit()
             .putString(KEY_WORDS_JSON, obj.toString())
             .putString(KEY_DELETED_WORDS_JSON, deletedArr.toString())
-            .apply()
+        if (syncDisk) {
+            editor.commit()
+        } else {
+            editor.apply()
+        }
     }
 
     private fun loadWordsFromDisk(): Map<String, Int> {

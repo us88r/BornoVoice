@@ -22,6 +22,8 @@ import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
 import com.offlinevoice.core.keyboard.TransliterationEngine
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -147,6 +149,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         val sessionState: VoiceSessionState
     )
 
+    private var statusRecheckJob: Job? = null
+
     fun refreshSystemStatus() {
         container.clipboardHistory.syncSystemClipboard()
         val status = SystemStatusChecker.check(appContext)
@@ -156,9 +160,31 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         _uiState.update { prev ->
             prev.copy(
                 systemStatus = status,
+                clipboardItems = container.clipboardHistory.items.value,
+                learnedWords = container.userDictionary.words.value,
+                customDictionaryCount = container.userDictionary.words.value.size,
+                deletedWordsCount = container.userDictionary.deletedWords.value.size,
                 clipboardFilePath = container.dataBackupManager.clipboardFilePath,
                 suggestionFilePath = container.dataBackupManager.suggestionFilePath
             )
+        }
+
+        // Re-check once after a brief delay because some OEMs (Xiaomi/HyperOS/MIUI/Samsung)
+        // commit battery optimization toggles slightly after ON_RESUME fires.
+        statusRecheckJob?.cancel()
+        statusRecheckJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(350L)
+            val refreshed = SystemStatusChecker.check(appContext)
+            if (!status.hasStorageAccessPermission && refreshed.hasStorageAccessPermission) {
+                container.dataBackupManager.syncToPublicStorageIfReady()
+            }
+            _uiState.update { prev ->
+                prev.copy(
+                    systemStatus = refreshed,
+                    clipboardFilePath = container.dataBackupManager.clipboardFilePath,
+                    suggestionFilePath = container.dataBackupManager.suggestionFilePath
+                )
+            }
         }
     }
 
@@ -179,6 +205,12 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                 settingsSection = section,
                 feedbackBanner = null
             )
+        }
+        if (section == SettingsSection.PERMISSIONS ||
+            section == SettingsSection.CLIPBOARD ||
+            section == SettingsSection.SUGGESTIONS
+        ) {
+            refreshSystemStatus()
         }
     }
 
@@ -416,17 +448,17 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun togglePinClip(id: String) {
         container.clipboardHistory.togglePin(id)
-        container.dataBackupManager.triggerClipboardSaveAsync()
+        container.dataBackupManager.triggerClipboardSaveAsync(allowShrink = true)
     }
 
     fun deleteClip(id: String) {
         container.clipboardHistory.deleteClip(id)
-        container.dataBackupManager.triggerClipboardSaveAsync()
+        container.dataBackupManager.triggerClipboardSaveAsync(allowShrink = true)
     }
 
     fun clearUnpinnedClips() {
         container.clipboardHistory.clearUnpinned()
-        container.dataBackupManager.triggerClipboardSaveAsync()
+        container.dataBackupManager.triggerClipboardSaveAsync(allowShrink = true)
     }
 
     fun copyClipToSystem(text: String) {
@@ -443,7 +475,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                 it.copy(
                     isClipboardBackupBusy = false,
                     clipboardBackupSucceeded = result.success,
-                    clipboardBackupMessage = result.message
+                    clipboardBackupMessage = result.message,
+                    clipboardFilePath = container.dataBackupManager.clipboardFilePath
                 )
             }
         }
@@ -457,6 +490,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             _uiState.update {
                 it.copy(
                     isClipboardBackupBusy = false,
+                    clipboardItems = container.clipboardHistory.items.value,
+                    clipboardFilePath = container.dataBackupManager.clipboardFilePath,
                     clipboardBackupSucceeded = result.success,
                     clipboardBackupMessage = result.message
                 )
@@ -472,6 +507,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
             _uiState.update {
                 it.copy(
                     isClipboardBackupBusy = false,
+                    clipboardItems = container.clipboardHistory.items.value,
+                    clipboardFilePath = container.dataBackupManager.clipboardFilePath,
                     clipboardBackupSucceeded = result.success,
                     clipboardBackupMessage = result.message
                 )
@@ -491,13 +528,13 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
 
     fun editLearnedWord(oldWord: String, newWord: String) {
         if (container.userDictionary.editWord(oldWord, newWord)) {
-            container.dataBackupManager.triggerSuggestionSaveAsync()
+            container.dataBackupManager.triggerSuggestionSaveAsync(allowShrink = true)
         }
     }
 
     fun deleteLearnedWord(word: String) {
         container.userDictionary.deleteWord(word)
-        container.dataBackupManager.triggerSuggestionSaveAsync()
+        container.dataBackupManager.triggerSuggestionSaveAsync(allowShrink = true)
     }
 
     fun saveSuggestionsBackup() {
@@ -509,7 +546,8 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
                 it.copy(
                     isSuggestionBackupBusy = false,
                     suggestionBackupSucceeded = result.success,
-                    suggestionBackupMessage = result.message
+                    suggestionBackupMessage = result.message,
+                    suggestionFilePath = container.dataBackupManager.suggestionFilePath
                 )
             }
         }
@@ -520,9 +558,15 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             _uiState.update { it.copy(isSuggestionBackupBusy = true, suggestionBackupMessage = null) }
             val result = container.dataBackupManager.restoreSuggestionsFromFolder()
+            val words = container.userDictionary.words.value
+            val deleted = container.userDictionary.deletedWords.value
             _uiState.update {
                 it.copy(
                     isSuggestionBackupBusy = false,
+                    learnedWords = words,
+                    customDictionaryCount = words.size,
+                    deletedWordsCount = deleted.size,
+                    suggestionFilePath = container.dataBackupManager.suggestionFilePath,
                     suggestionBackupSucceeded = result.success,
                     suggestionBackupMessage = result.message
                 )
@@ -535,9 +579,15 @@ class VoiceWorkspaceViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             _uiState.update { it.copy(isSuggestionBackupBusy = true, suggestionBackupMessage = null) }
             val result = container.dataBackupManager.restoreSuggestionsFromUri(uri)
+            val words = container.userDictionary.words.value
+            val deleted = container.userDictionary.deletedWords.value
             _uiState.update {
                 it.copy(
                     isSuggestionBackupBusy = false,
+                    learnedWords = words,
+                    customDictionaryCount = words.size,
+                    deletedWordsCount = deleted.size,
+                    suggestionFilePath = container.dataBackupManager.suggestionFilePath,
                     suggestionBackupSucceeded = result.success,
                     suggestionBackupMessage = result.message
                 )
