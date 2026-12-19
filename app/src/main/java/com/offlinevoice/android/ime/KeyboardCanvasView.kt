@@ -65,6 +65,7 @@ class KeyboardCanvasView(
     private var settings: KeyboardSettings = KeyboardSettings()
     private var theme: KeyboardThemeSpec = KeyboardThemeCatalog.findById(settings.selectedThemeId)
     private var layer: KeyboardLayer = KeyboardLayer.NORMAL
+    private var activeBanglaConsonant: String? = null
     private var rows: List<List<KeySpec>> = emptyList()
     private val keyBounds = mutableListOf<KeyBounds>()
     private var targetCanvasHeightPx: Int = 0
@@ -197,7 +198,11 @@ class KeyboardCanvasView(
         }
     }
 
-    fun applyState(newSettings: KeyboardSettings, newLayer: KeyboardLayer) {
+    fun applyState(
+        newSettings: KeyboardSettings,
+        newLayer: KeyboardLayer,
+        activeBanglaConsonant: String? = null
+    ) {
         val oldRowCount = rows.size
         val heightChanged = settings.effectiveRowHeightDp != newSettings.effectiveRowHeightDp ||
             settings.keyboardHeightDp != newSettings.keyboardHeightDp ||
@@ -210,6 +215,7 @@ class KeyboardCanvasView(
 
         settings = newSettings
         layer = newLayer
+        this.activeBanglaConsonant = activeBanglaConsonant
         theme = KeyboardThemeCatalog.findById(newSettings.selectedThemeId)
         rebuildRows()
 
@@ -267,7 +273,8 @@ class KeyboardCanvasView(
             showNumberRow = settings.showNumberRow,
             showCommaKey = settings.showCommaKey,
             showPeriodKey = settings.showPeriodKey,
-            showSymbolHints = settings.longPressForSymbols
+            showSymbolHints = settings.longPressForSymbols,
+            activeBanglaConsonant = activeBanglaConsonant
         )
     }
 
@@ -484,15 +491,21 @@ class KeyboardCanvasView(
             keyFillPaint.color = fillColor
             canvas.drawRoundRect(rect, radius, radius, keyFillPaint)
 
-            // Key border / RGB glow outline
+            // Key border / RGB glow outline (subtle accent outline for active Bangla matra row)
+            val isMatraKey = spec.action is KeyAction.BanglaMatra
             val forceRgbOutline = theme.surfaceStyle == ThemeSurfaceStyle.RGB_GLOW ||
                 theme.surfaceStyle == ThemeSurfaceStyle.RGB_ANIMATED
-            if (design.showKeyBorders || forceRgbOutline) {
-                keyBorderPaint.color = if (theme.surfaceStyle == ThemeSurfaceStyle.RGB_ANIMATED) {
-                    val hue = (rgbPhase + (rect.centerX() / width.coerceAtLeast(1)) * 180f) % 360f
-                    Color.HSVToColor(235, floatArrayOf(hue, 0.85f, 1.0f))
-                } else {
-                    theme.keyBorder.toInt()
+            if (design.showKeyBorders || forceRgbOutline || isMatraKey) {
+                keyBorderPaint.color = when {
+                    theme.surfaceStyle == ThemeSurfaceStyle.RGB_ANIMATED -> {
+                        val hue = (rgbPhase + (rect.centerX() / width.coerceAtLeast(1)) * 180f) % 360f
+                        Color.HSVToColor(235, floatArrayOf(hue, 0.85f, 1.0f))
+                    }
+                    isMatraKey -> {
+                        val accent = theme.accent.toInt()
+                        Color.argb(140, Color.red(accent), Color.green(accent), Color.blue(accent))
+                    }
+                    else -> theme.keyBorder.toInt()
                 }
                 canvas.drawRoundRect(rect, radius, radius, keyBorderPaint)
             }

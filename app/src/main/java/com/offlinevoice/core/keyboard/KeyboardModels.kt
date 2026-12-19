@@ -51,6 +51,7 @@ enum class KeyboardLayer {
 
 sealed interface KeyAction {
     data class Text(val output: String, val longPressOptions: List<String> = emptyList()) : KeyAction
+    data class BanglaMatra(val consonant: String, val matra: String) : KeyAction
     data object Shift : KeyAction
     data object Backspace : KeyAction
     data object ToggleSymbols : KeyAction
@@ -131,7 +132,7 @@ data class KeyboardSettings(
     val keyPopupEnabled: Boolean = true,
     // Typing & Smart Features
     val allCapsLock: Boolean = false,
-    val autoCapitalization: Boolean = true,
+    val autoCapitalization: Boolean = false,
     val doubleSpacePeriod: Boolean = true,
     val longPressDelayMs: Int = 280, // 150..500ms
     val swipeDeleteEnabled: Boolean = true,

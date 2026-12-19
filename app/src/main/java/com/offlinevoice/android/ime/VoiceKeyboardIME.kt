@@ -21,6 +21,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -35,7 +36,9 @@ import com.offlinevoice.core.VoiceMode
 import com.offlinevoice.core.VoiceSessionState
 import com.offlinevoice.core.keyboard.EmojiCategory
 import com.offlinevoice.core.keyboard.KeyAction
+import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardLayer
+import com.offlinevoice.core.keyboard.KeyboardLayoutProvider
 import com.offlinevoice.core.keyboard.KeyboardSettings
 import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
@@ -43,6 +46,7 @@ import com.offlinevoice.core.keyboard.OneHandedMode
 import com.offlinevoice.core.keyboard.OtpDetector
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
+import com.offlinevoice.core.keyboard.PredictionCandidate
 import com.offlinevoice.core.keyboard.SmartBackspacePolicy
 import com.offlinevoice.core.keyboard.SmartEnterAction
 import com.offlinevoice.core.keyboard.SmartEnterSpec
@@ -107,6 +111,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var shadowPreviousWord: String = ""
     private var lastShiftTapTime = 0L
     private var lastSpaceTapTime = 0L
+    private var activeBanglaConsonant: String? = null
+    private var isSuggestionGridExpanded: Boolean = false
+    private var currentSuggestions: List<PredictionCandidate> = emptyList()
 
     // Interactive suggestion strip Edit / Delete state
     private var actionSuggestionWord: String? = null
@@ -141,8 +148,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private lateinit var resizeOverlayView: KeyboardResizeOverlayView
     private lateinit var topUtilityBar: LinearLayout
     private lateinit var utilityIconsScroll: HorizontalScrollView
+    private lateinit var suggestionBarContainer: LinearLayout
     private lateinit var suggestionStripScroll: HorizontalScrollView
     private lateinit var suggestionStripRow: LinearLayout
+    private lateinit var suggestionExpandBtn: TextView
+    private lateinit var suggestionGridOverlay: ScrollView
+    private lateinit var suggestionGridContent: LinearLayout
     private lateinit var utilityIconsRow: LinearLayout
     private lateinit var inlineVoiceBar: LinearLayout
     private lateinit var voiceStatusText: TextView
@@ -362,9 +373,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         utilityIconsScroll.addView(utilityIconsRow)
 
         // Real-time Prediction & Suggestion Strip (positioned directly above the top number row)
-        suggestionStripScroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = true
+        suggestionBarContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             setPadding(dp(4), dp(2), dp(4), dp(3))
             layoutParams = LinearLayout.LayoutParams(
@@ -372,15 +383,47 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 dp(36)
             )
         }
+        suggestionStripScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                1f
+            )
+        }
         suggestionStripRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.MATCH_PARENT
             )
         }
         suggestionStripScroll.addView(suggestionStripRow)
+
+        suggestionExpandBtn = TextView(this).apply {
+            text = "▼"
+            contentDescription = "Expand suggestions"
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                dp(36),
+                LinearLayout.LayoutParams.MATCH_PARENT
+            ).apply {
+                marginStart = dp(4)
+            }
+            setOnClickListener {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                isSuggestionGridExpanded = !isSuggestionGridExpanded
+                refreshSuggestionsUI()
+            }
+        }
+        suggestionBarContainer.addView(suggestionStripScroll)
+        suggestionBarContainer.addView(suggestionExpandBtn)
 
         // Inline Live Voice Recording Bar (shown right inside top toolbar whenever mic is active/processing)
         inlineVoiceBar = LinearLayout(this).apply {
@@ -485,7 +528,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         topUtilityBar.addView(inlineVoiceBar)
         topUtilityBar.addView(translateBarHolder.root)
         keyboardCardContainer.addView(topUtilityBar)
-        keyboardCardContainer.addView(suggestionStripScroll)
+        keyboardCardContainer.addView(suggestionBarContainer)
 
         // ---------------------------------------------------------------------
         // 2. Body Container (Keyboard Canvas or Clipboard / Emoji / Themes Panel)
@@ -502,7 +545,25 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 FrameLayout.LayoutParams.WRAP_CONTENT
             )
         }
+        suggestionGridContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        suggestionGridOverlay = ScrollView(this).apply {
+            visibility = View.GONE
+            isVerticalScrollBarEnabled = true
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            addView(suggestionGridContent)
+        }
         bodyContainer.addView(keyboardCanvasView)
+        bodyContainer.addView(suggestionGridOverlay)
         keyboardCardContainer.addView(bodyContainer)
 
         // Gboard-style interactive drag-to-resize & drag-to-move overlay
@@ -581,7 +642,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         super.onConfigurationChanged(newConfig)
         if (::rootLayout.isInitialized) {
             applyThemeStyling()
-            keyboardCanvasView.applyState(currentSettings, currentLayer)
+            keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
             ViewCompat.requestApplyInsets(rootLayout)
         }
     }
@@ -659,7 +720,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        if (::suggestionStripScroll.isInitialized) {
+        if (::suggestionBarContainer.isInitialized) {
             refreshSuggestionsUI()
         }
     }
@@ -674,7 +735,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             val container = BornoVoiceApplication.container(this)
             currentLayer = resolveInitialKeyboardLayer(attribute)
             applyThemeStyling()
-            keyboardCanvasView.applyState(currentSettings, currentLayer)
+            keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
             if (::otpController.isInitialized) {
                 otpController.onInputViewStarted(attribute, container.clipboardHistory)
             }
@@ -695,6 +756,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         composingBuffer.clear()
         shadowCurrentWord.clear()
         shadowPreviousWord = ""
+        activeBanglaConsonant = null
+        isSuggestionGridExpanded = false
         actionSuggestionWord = null
         editingSuggestionOriginal = null
         editingSuggestionBuffer.clear()
@@ -717,7 +780,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         currentLayer = resolveInitialKeyboardLayer(activeInfo)
         updateSmartEnterSpec(activeInfo)
         applyThemeStyling()
-        keyboardCanvasView.applyState(currentSettings, currentLayer)
+        keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
         if (::otpController.isInitialized) {
             otpController.onInputViewStarted(activeInfo, container.clipboardHistory)
         }
@@ -1040,7 +1103,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 }
                 if (::rootLayout.isInitialized) {
                     applyThemeStyling()
-                    keyboardCanvasView.applyState(settings, currentLayer)
+                    keyboardCanvasView.applyState(settings, currentLayer, activeBanglaConsonant)
                     if (activePanel != ActivePanel.KEYBOARD) {
                         renderActiveBodyPanel()
                     }
@@ -1086,7 +1149,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             rootLayout.setPadding(rootLayout.paddingLeft, desiredTopPad, rootLayout.paddingRight, rootLayout.paddingBottom)
         }
         topUtilityBar.setBackgroundColor(currentTheme.toolbarBg.toInt())
-        suggestionStripScroll.setBackgroundColor(currentTheme.toolbarBg.toInt())
+        suggestionBarContainer.setBackgroundColor(currentTheme.toolbarBg.toInt())
+        suggestionExpandBtn.setTextColor(currentTheme.keyText.toInt())
+        suggestionExpandBtn.background = rounded(
+            fill = if (isSuggestionGridExpanded) currentTheme.accent.toInt() else currentTheme.functionalKeyBg.toInt(),
+            radiusDp = 8f
+        )
+        if (isSuggestionGridExpanded) {
+            suggestionExpandBtn.setTextColor(contrastText(currentTheme.accent.toInt()))
+        }
+        suggestionGridOverlay.setBackgroundColor(currentTheme.bgStart.toInt())
         navBarSpacer.setBackgroundColor(if (useTransparentBackdrop) Color.TRANSPARENT else currentTheme.bgEnd.toInt())
 
         applyKeyboardPlacementAndScaling()
@@ -1183,8 +1255,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun computeChromeHeightPx(barHeightPx: Int, suggestionHeightPx: Int): Int {
         val topBarActual = topUtilityBar.height.takeIf { it > 0 } ?: (barHeightPx + dp(9))
-        val sugActual = if (suggestionStripScroll.visibility == View.VISIBLE) {
-            suggestionStripScroll.height.takeIf { it > 0 } ?: suggestionHeightPx
+        val sugActual = if (suggestionBarContainer.visibility == View.VISIBLE) {
+            suggestionBarContainer.height.takeIf { it > 0 } ?: suggestionHeightPx
         } else {
             0
         }
@@ -1245,8 +1317,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             utilityIconsScroll.layoutParams = utilityIconsScroll.layoutParams.apply { height = barHeightPx }
             utilityIconsRow.layoutParams = utilityIconsRow.layoutParams.apply { height = barHeightPx }
         }
-        if (suggestionStripScroll.layoutParams.height != suggestionHeightPx) {
-            suggestionStripScroll.layoutParams = suggestionStripScroll.layoutParams.apply { height = suggestionHeightPx }
+        if (suggestionBarContainer.layoutParams.height != suggestionHeightPx) {
+            suggestionBarContainer.layoutParams = suggestionBarContainer.layoutParams.apply { height = suggestionHeightPx }
         }
 
         // Apply exact persisted keyboardHeightDp (clamped to 180dp .. 55% screen height) across all layouts & orientations
@@ -1361,7 +1433,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     isFloatingMode = isCustomPlaced
                 )
                 applyKeyboardPlacementAndScaling()
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
             }
 
             override fun onDragEnded() {
@@ -1417,7 +1489,42 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         when (action) {
             is KeyAction.Text -> {
+                isSuggestionGridExpanded = false
                 handleTextInput(action.output)
+                val isBanglaDirectTyping = currentSettings.activeLanguage == KeyboardLanguageId.BN_PROBHAT &&
+                    currentLayer != KeyboardLayer.NUMBER_PAD &&
+                    currentLayer != KeyboardLayer.SYMBOLS_1 &&
+                    currentLayer != KeyboardLayer.SYMBOLS_2
+                if (isBanglaDirectTyping && KeyboardLayoutProvider.isBanglaConsonant(action.output)) {
+                    activeBanglaConsonant = action.output
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
+                } else if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
+            }
+
+            is KeyAction.BanglaMatra -> {
+                isSuggestionGridExpanded = false
+                if (action.matra.isNotEmpty()) {
+                    ic.beginBatchEdit()
+                    try {
+                        val before = ic.getTextBeforeCursor(action.consonant.length, 0)?.toString().orEmpty()
+                        if (before == action.consonant) {
+                            ic.deleteSurroundingText(action.consonant.length, 0)
+                            ic.commitText("${action.consonant}${action.matra}", 1)
+                        } else {
+                            ic.commitText(action.matra, 1)
+                        }
+                        ic.finishComposingText()
+                    } finally {
+                        ic.endBatchEdit()
+                    }
+                    shadowCurrentWord.append(action.matra)
+                }
+                activeBanglaConsonant = null
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                refreshSuggestionsUI()
             }
 
             KeyAction.Shift -> {
@@ -1446,6 +1553,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             KeyAction.Backspace -> {
+                isSuggestionGridExpanded = false
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
                 if (composingBuffer.isNotEmpty()) {
                     composingBuffer.deleteCharAt(composingBuffer.length - 1)
                     if (composingBuffer.isEmpty()) {
@@ -1461,6 +1573,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             KeyAction.Space -> {
+                isSuggestionGridExpanded = false
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
                 val now = System.currentTimeMillis()
                 if (composingBuffer.isNotEmpty()) {
                     val converted = PhoneticEngine.primaryConversion(
@@ -1496,6 +1613,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             KeyAction.Enter -> {
+                isSuggestionGridExpanded = false
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
                 if (composingBuffer.isNotEmpty()) {
                     commitComposingIfNeeded()
                 } else {
@@ -1512,6 +1634,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             KeyAction.ToggleSymbols -> {
+                isSuggestionGridExpanded = false
+                activeBanglaConsonant = null
                 commitComposingIfNeeded()
                 currentLayer = if (
                     currentLayer == KeyboardLayer.NUMBER_PAD ||
@@ -1523,30 +1647,36 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     KeyboardLayer.SYMBOLS_1
                 }
                 applyThemeStyling()
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
             }
 
             KeyAction.ToggleSymbolsAlt -> {
+                isSuggestionGridExpanded = false
+                activeBanglaConsonant = null
                 currentLayer = when (currentLayer) {
                     KeyboardLayer.SYMBOLS_2 -> KeyboardLayer.SYMBOLS_1
                     KeyboardLayer.NUMBER_PAD -> KeyboardLayer.SYMBOLS_2
                     else -> KeyboardLayer.SYMBOLS_2
                 }
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
             }
 
             KeyAction.Globe -> {
+                isSuggestionGridExpanded = false
+                activeBanglaConsonant = null
                 commitComposingIfNeeded()
                 val next = BornoVoiceApplication.container(this)
                     .keyboardPreferences.cycleNextLanguage(forward = true)
                 currentSettings = currentSettings.copy(activeLanguage = next)
                 currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
                 applyThemeStyling()
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
                 refreshSuggestionsUI()
             }
 
             KeyAction.Emoji -> {
+                isSuggestionGridExpanded = false
+                activeBanglaConsonant = null
                 commitComposingIfNeeded()
                 togglePanel(ActivePanel.EMOJI)
             }
@@ -1838,6 +1968,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 refreshSuggestionsUI()
                 true
             }
+            is KeyAction.BanglaMatra -> {
+                if (action.matra.isNotEmpty()) {
+                    editingSuggestionBuffer.append(action.matra)
+                }
+                refreshSuggestionsUI()
+                true
+            }
             KeyAction.Backspace -> {
                 if (editingSuggestionBuffer.isNotEmpty()) {
                     editingSuggestionBuffer.deleteCharAt(editingSuggestionBuffer.length - 1)
@@ -2061,12 +2198,24 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val ic = currentInputConnection ?: return
         feedbackHelper.triggerKeyFeedback(currentSettings)
         actionSuggestionWord = null
+        isSuggestionGridExpanded = false
+        if (activeBanglaConsonant != null) {
+            activeBanglaConsonant = null
+            keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+        }
+        if (::suggestionGridOverlay.isInitialized) {
+            suggestionGridOverlay.visibility = View.GONE
+        }
 
         val (extractedWord, _) = extractWordContextBeforeCursor()
         val hasComposing = composingBuffer.isNotEmpty()
         val partialWord = if (hasComposing) composingBuffer.toString() else extractedWord
         val caseMode = resolveActiveSuggestionCaseMode(partialWord)
-        val word = TextPredictionEngine.applyDynamicCase(rawWord, caseMode)
+        val word = if (hasComposing && rawWord == partialWord) {
+            rawWord
+        } else {
+            TextPredictionEngine.applyDynamicCase(rawWord, caseMode)
+        }
 
         // Read surrounding text BEFORE starting the batch edit so we never trigger a
         // mid-mutation IPC flush in editors like the Gemini chat bar or Compose fields.
@@ -2153,7 +2302,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun refreshSuggestionsUI() {
-        if (!::suggestionStripScroll.isInitialized) return
+        if (!::suggestionBarContainer.isInitialized) return
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
         val detectedOtp = activeDetectedOtp
         val container = BornoVoiceApplication.container(this)
@@ -2177,13 +2326,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 clipPasteDigits != null)
 
         if (!shouldShow) {
-            suggestionStripScroll.visibility = View.GONE
+            isSuggestionGridExpanded = false
+            suggestionBarContainer.visibility = View.GONE
+            if (::suggestionGridOverlay.isInitialized) {
+                suggestionGridOverlay.visibility = View.GONE
+            }
             return
         }
 
         // Mode A: Inline Edit Suggestion Bar
         val editingOriginal = editingSuggestionOriginal
         if (editingOriginal != null) {
+            isSuggestionGridExpanded = false
+            if (::suggestionGridOverlay.isInitialized) suggestionGridOverlay.visibility = View.GONE
+            suggestionExpandBtn.visibility = View.GONE
             renderInlineSuggestionEditBar()
             return
         }
@@ -2191,17 +2347,27 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         // Mode B: Inline Action Bar (Edit / Delete) after long-pressing a suggestion
         val actionWord = actionSuggestionWord
         if (actionWord != null) {
+            isSuggestionGridExpanded = false
+            if (::suggestionGridOverlay.isInitialized) suggestionGridOverlay.visibility = View.GONE
+            suggestionExpandBtn.visibility = View.GONE
             renderInlineSuggestionActionBar(actionWord)
             return
         }
 
-        // Mode C: Standard Real-time Suggestion Chips + Smart OTP / Multi-Box Clipboard Chips
+        // Mode C: Standard Real-time Suggestion Chips + Gboard-style expandable Bangla phonetic strip
         val (currentWord, previousWord) = extractWordContextBeforeCursor()
         val dictStore = container.userDictionary
         val savedSnippets = container.clipboardHistory.items.value.map { it.text }
         val activeCaseMode = resolveActiveSuggestionCaseMode(currentWord)
+        val isBanglaPhoneticComposing = currentSettings.activeLanguage == KeyboardLanguageId.BN_AVRO &&
+            composingBuffer.isNotEmpty()
         val actionChipCount = (if (detectedOtp != null) 1 else 0) +
             (if (clipPasteDigits != null) 1 else 0)
+        val maxResults = if (isBanglaPhoneticComposing || isSuggestionGridExpanded) {
+            16
+        } else {
+            (4 - actionChipCount).coerceAtLeast(2)
+        }
         val candidates = TextPredictionEngine.predict(
             currentWord = currentWord,
             previousWord = previousWord,
@@ -2210,16 +2376,43 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             blockedWords = dictStore.deletedWords.value,
             savedSnippets = savedSnippets,
             caseMode = activeCaseMode,
-            maxResults = (4 - actionChipCount).coerceAtLeast(2)
+            maxResults = maxResults
         )
+        currentSuggestions = candidates
 
         if (candidates.isEmpty() &&
             detectedOtp == null &&
             clipPasteDigits == null
         ) {
-            suggestionStripScroll.visibility = View.GONE
+            isSuggestionGridExpanded = false
+            suggestionBarContainer.visibility = View.GONE
+            if (::suggestionGridOverlay.isInitialized) {
+                suggestionGridOverlay.visibility = View.GONE
+            }
             return
         }
+
+        val useScrollableChips = candidates.size > 4 || isBanglaPhoneticComposing
+        val canExpand = candidates.size > 4 || isSuggestionGridExpanded
+        suggestionExpandBtn.visibility = if (canExpand) View.VISIBLE else View.GONE
+        suggestionExpandBtn.text = if (isSuggestionGridExpanded) "▲" else "▼"
+        suggestionExpandBtn.contentDescription = if (isSuggestionGridExpanded) {
+            "Collapse suggestions"
+        } else {
+            "Expand suggestions"
+        }
+        suggestionExpandBtn.background = rounded(
+            fill = if (isSuggestionGridExpanded) currentTheme.accent.toInt() else currentTheme.functionalKeyBg.toInt(),
+            radiusDp = 8f
+        )
+        suggestionExpandBtn.setTextColor(
+            if (isSuggestionGridExpanded) contrastText(currentTheme.accent.toInt()) else currentTheme.keyText.toInt()
+        )
+
+        suggestionStripRow.layoutParams = FrameLayout.LayoutParams(
+            if (useScrollableChips) FrameLayout.LayoutParams.WRAP_CONTENT else FrameLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.MATCH_PARENT
+        )
 
         suggestionStripRow.removeAllViews()
         if (detectedOtp != null) {
@@ -2285,8 +2478,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             suggestionStripRow.addView(clipChip)
         }
         candidates.forEachIndexed { index, cand ->
-            val isHighlighted = detectedOtp == null && index == 0 &&
-                (cand.isAutoCorrection || composingBuffer.isNotEmpty())
+            val isHighlighted = detectedOtp == null && if (isBanglaPhoneticComposing) {
+                cand.isAutoCorrection
+            } else {
+                index == 0 && (cand.isAutoCorrection || composingBuffer.isNotEmpty())
+            }
             val chipBg = if (isHighlighted) currentTheme.accent.toInt() else currentTheme.keyBg.toInt()
             val chipFg = if (isHighlighted) contrastText(chipBg) else currentTheme.keyText.toInt()
             val chip = TextView(this).apply {
@@ -2294,6 +2490,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
+                minWidth = if (useScrollableChips) dp(54) else 0
                 setTextColor(chipFg)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
                 typeface = if (isHighlighted) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
@@ -2303,13 +2500,23 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     radiusDp = 8f,
                     stroke = if (isHighlighted) null else currentTheme.keyBorder.toInt()
                 )
-                layoutParams = LinearLayout.LayoutParams(
-                    0,
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    1f
-                ).apply {
-                    marginStart = dp(2)
-                    marginEnd = dp(2)
+                layoutParams = if (useScrollableChips) {
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.MATCH_PARENT
+                    ).apply {
+                        marginStart = dp(2)
+                        marginEnd = dp(2)
+                    }
+                } else {
+                    LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        1f
+                    ).apply {
+                        marginStart = dp(2)
+                        marginEnd = dp(2)
+                    }
                 }
                 setOnClickListener { applySuggestionCandidate(cand.text) }
                 setOnLongClickListener {
@@ -2321,7 +2528,79 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
             suggestionStripRow.addView(chip)
         }
-        suggestionStripScroll.visibility = View.VISIBLE
+        suggestionStripScroll.scrollTo(0, 0)
+        suggestionBarContainer.visibility = View.VISIBLE
+
+        if (isSuggestionGridExpanded && candidates.isNotEmpty()) {
+            renderSuggestionGridOverlay(candidates, isBanglaPhoneticComposing)
+        } else if (::suggestionGridOverlay.isInitialized) {
+            suggestionGridOverlay.visibility = View.GONE
+        }
+    }
+
+    private fun renderSuggestionGridOverlay(
+        candidates: List<PredictionCandidate>,
+        isBanglaPhoneticComposing: Boolean
+    ) {
+        if (!::suggestionGridOverlay.isInitialized || !::suggestionGridContent.isInitialized) return
+        val overlayH = keyboardCanvasView.height.takeIf { it > dp(100) } ?: dp(220)
+        suggestionGridOverlay.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            overlayH
+        )
+        suggestionGridOverlay.setBackgroundColor(currentTheme.bgStart.toInt())
+        suggestionGridContent.removeAllViews()
+
+        val columns = 3
+        candidates.chunked(columns).forEach { rowItems ->
+            val rowLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(44)
+                ).apply {
+                    bottomMargin = dp(6)
+                }
+            }
+            rowItems.forEach { cand ->
+                val isPrimary = isBanglaPhoneticComposing && cand.isAutoCorrection
+                val bg = if (isPrimary) currentTheme.accent.toInt() else currentTheme.keyBg.toInt()
+                val fg = if (isPrimary) contrastText(bg) else currentTheme.keyText.toInt()
+                val cell = TextView(this).apply {
+                    text = cand.text
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(fg)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = if (isPrimary) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
+                    background = rounded(
+                        fill = bg,
+                        radiusDp = 10f,
+                        stroke = if (isPrimary) null else currentTheme.keyBorder.toInt()
+                    )
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        1f
+                    ).apply {
+                        marginStart = dp(3)
+                        marginEnd = dp(3)
+                    }
+                    setOnClickListener { applySuggestionCandidate(cand.text) }
+                }
+                rowLayout.addView(cell)
+            }
+            repeat(columns - rowItems.size) {
+                rowLayout.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                })
+            }
+            suggestionGridContent.addView(rowLayout)
+        }
+        suggestionGridOverlay.scrollTo(0, 0)
+        suggestionGridOverlay.visibility = View.VISIBLE
     }
 
     private fun renderInlineSuggestionActionBar(word: String) {
@@ -2378,7 +2657,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         suggestionStripRow.addView(editBtn)
         suggestionStripRow.addView(deleteBtn)
         suggestionStripRow.addView(cancelBtn)
-        suggestionStripScroll.visibility = View.VISIBLE
+        suggestionBarContainer.visibility = View.VISIBLE
     }
 
     private fun renderInlineSuggestionEditBar() {
@@ -2425,7 +2704,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         suggestionStripRow.addView(bufferDisplay)
         suggestionStripRow.addView(saveBtn)
         suggestionStripRow.addView(cancelBtn)
-        suggestionStripScroll.visibility = View.VISIBLE
+        suggestionBarContainer.visibility = View.VISIBLE
     }
 
     private fun createSuggestionActionPill(
@@ -2615,7 +2894,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun showInlineVoiceError(message: String) {
         utilityIconsScroll.visibility = View.GONE
-        suggestionStripScroll.visibility = View.GONE
+        isSuggestionGridExpanded = false
+        suggestionBarContainer.visibility = View.GONE
+        if (::suggestionGridOverlay.isInitialized) suggestionGridOverlay.visibility = View.GONE
         if (::translateBarHolder.isInitialized) {
             translateBarHolder.root.visibility = View.GONE
         }
@@ -2648,7 +2929,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
             is VoiceSessionState.Listening -> {
                 utilityIconsScroll.visibility = View.GONE
-                suggestionStripScroll.visibility = View.GONE
+                isSuggestionGridExpanded = false
+                suggestionBarContainer.visibility = View.GONE
+                if (::suggestionGridOverlay.isInitialized) suggestionGridOverlay.visibility = View.GONE
                 if (::translateBarHolder.isInitialized) {
                     translateBarHolder.root.visibility = View.GONE
                 }
@@ -2681,7 +2964,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
             is VoiceSessionState.Processing -> {
                 utilityIconsScroll.visibility = View.GONE
-                suggestionStripScroll.visibility = View.GONE
+                isSuggestionGridExpanded = false
+                suggestionBarContainer.visibility = View.GONE
+                if (::suggestionGridOverlay.isInitialized) suggestionGridOverlay.visibility = View.GONE
                 if (::translateBarHolder.isInitialized) {
                     translateBarHolder.root.visibility = View.GONE
                 }
@@ -2785,6 +3070,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     currentLayer = KeyboardLayer.NORMAL
                     keyboardCanvasView.applyState(currentSettings, currentLayer)
                 }
+                refreshTranslateBarUi()
+                scheduleLiveTranslation()
+                true
+            }
+            is KeyAction.BanglaMatra -> {
+                if (action.matra.isNotEmpty()) {
+                    translateInputBuffer.append(action.matra)
+                }
+                activeBanglaConsonant = null
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
                 refreshTranslateBarUi()
                 scheduleLiveTranslation()
                 true
@@ -2979,11 +3274,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (activePanel == ActivePanel.KEYBOARD) {
             // Keep keyboardCanvasView attached if already showing so long-press Backspace repeat
             // is NOT interrupted when focus jumps between split OTP boxes (onStartInputView).
-            if (bodyContainer.childCount != 1 || bodyContainer.getChildAt(0) !== keyboardCanvasView) {
+            if (bodyContainer.childCount != 2 ||
+                bodyContainer.getChildAt(0) !== keyboardCanvasView ||
+                bodyContainer.getChildAt(1) !== suggestionGridOverlay
+            ) {
                 bodyContainer.removeAllViews()
                 bodyContainer.addView(keyboardCanvasView)
+                bodyContainer.addView(suggestionGridOverlay)
             }
-            keyboardCanvasView.applyState(currentSettings, currentLayer)
+            keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
             return
         }
 

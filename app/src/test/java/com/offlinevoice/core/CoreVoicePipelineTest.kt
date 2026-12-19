@@ -167,9 +167,11 @@ class CoreVoicePipelineTest {
     fun allTwelveLanguagesBuildValidKeyRows() {
         KeyboardLanguageId.entries.forEach { lang ->
             val rows = KeyboardLayoutProvider.buildRows(lang, KeyboardLayer.NORMAL, showNumberRow = true)
-            assertEquals(5, rows.size)
+            val expectedWithNumberRow = if (lang == KeyboardLanguageId.BN_PROBHAT) 7 else 5
+            assertEquals("Unexpected row count with number row for $lang", expectedWithNumberRow, rows.size)
             val shiftedRows = KeyboardLayoutProvider.buildRows(lang, KeyboardLayer.SHIFT, showNumberRow = false)
-            assertEquals(4, shiftedRows.size)
+            val expectedWithoutNumberRow = if (lang == KeyboardLanguageId.BN_PROBHAT) 6 else 4
+            assertEquals("Unexpected row count without number row for $lang", expectedWithoutNumberRow, shiftedRows.size)
         }
     }
 
@@ -288,7 +290,7 @@ class CoreVoicePipelineTest {
         assertEquals(0.6f, defaults.hapticIntensity, 0.0001f)
         assertTrue(defaults.keyPopupEnabled)
         assertFalse(defaults.allCapsLock)
-        assertTrue(defaults.autoCapitalization)
+        assertFalse(defaults.autoCapitalization)
         assertTrue(defaults.doubleSpacePeriod)
         assertEquals(280, defaults.longPressDelayMs)
         assertTrue(defaults.swipeDeleteEnabled)
@@ -1034,6 +1036,85 @@ class CoreVoicePipelineTest {
         assertEquals(2, deduped.size)
         assertEquals(7, deduped["Hello"])
         assertEquals(3, deduped["Good day"])
+    }
+
+    @Test
+    fun gboardStyleBanglaLayoutAndDynamicMatraRowMatchSpec() {
+        // Default state: 5 main rows + bottom action row (without number row)
+        val defaultRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.BN_PROBHAT,
+            layer = KeyboardLayer.NORMAL,
+            showNumberRow = false
+        )
+        assertEquals(6, defaultRows.size)
+        assertEquals(
+            listOf("অ", "আ", "ই", "ঈ", "উ", "ঊ", "এ", "ঐ", "ও", "ঔ"),
+            defaultRows[0].map { it.label }
+        )
+        assertEquals(
+            listOf("ক", "খ", "গ", "ঘ", "ঙ", "চ", "ছ", "জ", "ঝ", "ঞ"),
+            defaultRows[1].map { it.label }
+        )
+        assertEquals(
+            listOf("ট", "ঠ", "ড", "ঢ", "ণ", "ত", "থ", "দ", "ধ", "ন"),
+            defaultRows[2].map { it.label }
+        )
+        assertEquals(
+            listOf("প", "ফ", "ব", "ভ", "ম", "য", "র", "ল", "শ", "ষ"),
+            defaultRows[3].map { it.label }
+        )
+        assertEquals("ঋ", defaultRows[4][7].label)
+        assertEquals("⌫", defaultRows[4][9].label)
+        val diacriticAction = defaultRows[4][8].action as KeyAction.Text
+        assertEquals("্", diacriticAction.output)
+        assertTrue(diacriticAction.longPressOptions.containsAll(listOf("্", "ং", "ঃ", "ঁ", "্র", "্য")))
+
+        // Bottom row: ?১২৩, comma/emoji, globe, বাংলা, dari, enter
+        val bottomRow = defaultRows[5]
+        assertEquals("?১২৩", bottomRow[0].label)
+        assertTrue(bottomRow.any { it.label == "বাংলা" })
+        assertTrue(bottomRow.any { it.label == "।" })
+
+        // Dynamic matra state after tapping "ক"
+        val matraRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.BN_PROBHAT,
+            layer = KeyboardLayer.NORMAL,
+            showNumberRow = false,
+            activeBanglaConsonant = "ক"
+        )
+        assertEquals(
+            listOf("ক", "কা", "কি", "কী", "কু", "কূ", "কে", "কৈ", "কো", "কৌ"),
+            matraRows[0].map { it.label }
+        )
+        assertTrue(matraRows[0].all { it.action is KeyAction.BanglaMatra })
+        assertEquals("কৃ", matraRows[4][7].label)
+        assertEquals(KeyAction.BanglaMatra("ক", "ৃ"), matraRows[4][7].action)
+
+        // Consonant helper accurately distinguishes consonants from vowels/modifiers
+        assertTrue(KeyboardLayoutProvider.isBanglaConsonant("ক"))
+        assertTrue(KeyboardLayoutProvider.isBanglaConsonant("ড়"))
+        assertFalse(KeyboardLayoutProvider.isBanglaConsonant("অ"))
+        assertFalse(KeyboardLayoutProvider.isBanglaConsonant("্"))
+    }
+
+    @Test
+    fun banglaPhoneticAndSuggestionsHandleNamesPlacesAndRawEnglishFirst() {
+        assertEquals("আমি", PhoneticEngine.primaryConversion("Ami", KeyboardLanguageId.BN_AVRO))
+        assertEquals("রফিকুল", PhoneticEngine.primaryConversion("rofikul", KeyboardLanguageId.BN_AVRO))
+        assertEquals("গায়েন", PhoneticEngine.primaryConversion("gayen", KeyboardLanguageId.BN_AVRO))
+        assertEquals("কোতুলপুর", PhoneticEngine.primaryConversion("kotulpur", KeyboardLanguageId.BN_AVRO))
+
+        val preds = TextPredictionEngine.predict(
+            currentWord = "Ami",
+            previousWord = "",
+            language = KeyboardLanguageId.BN_AVRO,
+            maxResults = 16
+        )
+        assertTrue("Expected multiple Bangla phonetic suggestions", preds.size >= 2)
+        assertEquals("Ami", preds[0].text)
+        assertFalse(preds[0].isAutoCorrection)
+        assertEquals("আমি", preds[1].text)
+        assertTrue(preds[1].isAutoCorrection)
     }
 }
 

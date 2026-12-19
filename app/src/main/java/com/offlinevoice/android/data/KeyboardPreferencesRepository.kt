@@ -495,7 +495,7 @@ class KeyboardPreferencesRepository(context: Context) {
             hapticIntensity = prefs.getFloat(K_HAPTIC_INTENSITY, 0.6f).coerceIn(0f, 1f),
             keyPopupEnabled = prefs.getBoolean(K_KEY_POPUP, true),
             allCapsLock = prefs.getBoolean(K_ALL_CAPS_LOCK, false),
-            autoCapitalization = prefs.getBoolean(K_AUTO_CAP, true),
+            autoCapitalization = prefs.getBoolean(K_AUTO_CAP, false),
             doubleSpacePeriod = prefs.getBoolean(K_DOUBLE_SPACE, true),
             longPressDelayMs = prefs.getInt(K_LONG_PRESS_DELAY, 280).coerceIn(150, 500),
             swipeDeleteEnabled = prefs.getBoolean(K_SWIPE_DELETE, true),

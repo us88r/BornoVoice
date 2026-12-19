@@ -362,21 +362,37 @@ object TextPredictionEngine {
 
         val userTrie = getOrBuildUserTrie(customDictionary, savedSnippets)
 
-        // Phonetic Bangla (Avro) uses PhoneticEngine first, enriched with Universal User Trie + Bangla Trie
+        // Phonetic Bangla (Avro): show raw English text first (e.g. `Ami`), followed by the primary
+        // auto-commit Bengali word highlighted (`আমি`), alternate Bengali spellings, and completions.
         if (language == KeyboardLanguageId.BN_AVRO && cleanCurrent.all { it in 'A'..'Z' || it in 'a'..'z' || it == '^' }) {
             val phonetic = PhoneticEngine.suggest(cleanCurrent, KeyboardLanguageId.BN_AVRO)
-            val primaryBangla = phonetic.firstOrNull().orEmpty()
+            val banglaPhonetic = phonetic.filterNot { it.equals(cleanCurrent, ignoreCase = true) }
+            val primaryBangla = banglaPhonetic.firstOrNull().orEmpty()
             val results = LinkedHashMap<String, PredictionCandidate>()
-            // Also include any user-saved Latin/code entries matching the exact typed prefix
+
+            // 1. Raw English text as the first option (Gboard style: Ami | আমি | অমি | ...)
+            results.putIfAbsent(cleanCurrent, PredictionCandidate(text = cleanCurrent))
+
+            // 2. Primary Bengali auto-commit word highlighted second
+            var primaryAdded = false
+            for (word in banglaPhonetic) {
+                if (!isBlocked(word, blockedWords)) {
+                    val markPrimary = !primaryAdded
+                    results.putIfAbsent(
+                        word,
+                        PredictionCandidate(text = word, isAutoCorrection = markPrimary)
+                    )
+                    primaryAdded = true
+                }
+            }
+
+            // 3. User-saved Latin/code entries matching prefix
             for (entry in userTrie.searchPrefix(cleanCurrent, limit = maxResults) { isBlocked(it, blockedWords) }) {
                 val styled = styleForMode(entry.word, caseMode, fallbackCase = false, query = cleanCurrent)
                 results.putIfAbsent(styled, PredictionCandidate(text = styled))
             }
-            for (word in phonetic) {
-                if (!isBlocked(word, blockedWords)) {
-                    results.putIfAbsent(word, PredictionCandidate(text = word))
-                }
-            }
+
+            // 4. Bengali lexicon/user completions & fuzzy suggestions
             if (primaryBangla.isNotEmpty()) {
                 val banglaCompletions = findPrefixAndFuzzy(
                     query = primaryBangla,

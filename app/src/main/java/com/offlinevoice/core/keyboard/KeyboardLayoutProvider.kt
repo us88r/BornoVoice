@@ -40,13 +40,35 @@ object KeyboardLayoutProvider {
         "m" to "?"
     )
 
+    /**
+     * Exact consonants supporting the dynamic Gboard-style Bangla matra row
+     * (Row 1 swaps from vowels to C+matra and Row 5 ঋ swaps to C+ৃ).
+     */
+    val banglaConsonantsSet: Set<String> = setOf(
+        "ক", "খ", "গ", "ঘ", "ঙ",
+        "চ", "ছ", "জ", "ঝ", "ঞ",
+        "ট", "ঠ", "ড", "ঢ", "ণ",
+        "ত", "থ", "দ", "ধ", "ন",
+        "প", "ফ", "ব", "ভ", "ম",
+        "য", "র", "ল", "শ", "ষ",
+        "স", "হ", "ড়", "ঢ়", "য়",
+        "ড়", "ঢ়", "য়"
+    )
+
+    private val banglaMatraRowSpecs: List<String> = listOf(
+        "", "া", "ি", "ী", "ু", "ূ", "ে", "ৈ", "ো", "ৌ"
+    )
+
+    fun isBanglaConsonant(token: String): Boolean = token in banglaConsonantsSet
+
     fun buildRows(
         language: KeyboardLanguageId,
         layer: KeyboardLayer,
         showNumberRow: Boolean,
         showCommaKey: Boolean = true,
         showPeriodKey: Boolean = true,
-        showSymbolHints: Boolean = true
+        showSymbolHints: Boolean = true,
+        activeBanglaConsonant: String? = null
     ): List<List<KeySpec>> {
         // Calculator-style 3x3 numeric & math symbol pad (?123) is a complete 4-row grid
         if (layer == KeyboardLayer.SYMBOLS_1) {
@@ -64,9 +86,19 @@ object KeyboardLayoutProvider {
 
         val bodyRows = when (layer) {
             KeyboardLayer.SYMBOLS_2 -> buildSymbols2Rows()
-            KeyboardLayer.NORMAL -> buildLanguageRows(language, shifted = false, showSymbolHints = showSymbolHints)
+            KeyboardLayer.NORMAL -> buildLanguageRows(
+                language = language,
+                shifted = false,
+                showSymbolHints = showSymbolHints,
+                activeBanglaConsonant = activeBanglaConsonant
+            )
             KeyboardLayer.SHIFT, KeyboardLayer.CAPS_LOCK ->
-                buildLanguageRows(language, shifted = true, showSymbolHints = showSymbolHints)
+                buildLanguageRows(
+                    language = language,
+                    shifted = true,
+                    showSymbolHints = showSymbolHints,
+                    activeBanglaConsonant = activeBanglaConsonant
+                )
             KeyboardLayer.NUMBER_PAD, KeyboardLayer.SYMBOLS_1 -> emptyList()
         }
         rows.addAll(bodyRows)
@@ -114,7 +146,8 @@ object KeyboardLayoutProvider {
     private fun buildLanguageRows(
         language: KeyboardLanguageId,
         shifted: Boolean,
-        showSymbolHints: Boolean
+        showSymbolHints: Boolean,
+        activeBanglaConsonant: String?
     ): List<List<KeySpec>> {
         return when (language) {
             KeyboardLanguageId.EN_QWERTY,
@@ -126,7 +159,7 @@ object KeyboardLayoutProvider {
             KeyboardLanguageId.FRENCH -> buildFrenchAzertyRows(shifted, showSymbolHints)
             KeyboardLanguageId.GERMAN -> buildGermanQwertzRows(shifted, showSymbolHints)
             KeyboardLanguageId.RUSSIAN -> buildRussianRows(shifted)
-            KeyboardLanguageId.BN_PROBHAT -> buildBanglaProbhatRows(shifted, showSymbolHints)
+            KeyboardLanguageId.BN_PROBHAT -> buildBanglaGboardRows(activeBanglaConsonant)
             KeyboardLanguageId.HI_INSCRIPT -> buildHindiInscriptRows(shifted)
             KeyboardLanguageId.ARABIC -> buildArabicRows(shifted)
             KeyboardLanguageId.URDU -> buildUrduRows(shifted)
@@ -201,65 +234,80 @@ object KeyboardLayoutProvider {
     }
 
     /**
-     * Bangla Probhat / National Layout:
-     * - Normal layer: everyday Bengali consonants, vowel signs (কার), and hasanta (্) for conjuncts.
-     * - Shift layer: independent vowels (স্বরবর্ণ), aspirated consonants, and common যুক্তাক্ষর (ক্ষ, জ্ঞ, ঞ্চ, ন্ত, স্ত).
+     * Gboard-style structured alphabetical Bangla layout (5 main rows + bottom action row):
+     * - Row 1 (Default): অ আ ই ঈ উ ঊ এ ঐ ও ঔ
+     * - Row 1 (Dynamic when a consonant C is tapped): C Cা Cি Cী Cু Cূ Cে Cৈ Cো Cৌ
+     * - Row 2: ক খ গ ঘ ঙ চ ছ জ ঝ ঞ
+     * - Row 3: ট ঠ ড ঢ ণ ত থ দ ধ ন
+     * - Row 4: প ফ ব ভ ম য র ল শ ষ
+     * - Row 5: স হ ড় ঢ় য় ৎ ্য ঋ(or Cৃ) [Diacritic/Virama: ্ / ং / ঃ / ঁ / ্র / ্য] [Backspace]
      */
-    private fun buildBanglaProbhatRows(shifted: Boolean, showSymbolHints: Boolean): List<List<KeySpec>> {
-        return if (!shifted) {
-            val r1 = listOf(
-                Pair("দ", listOf("ধ", "দ্ব")),
-                Pair("ূ", listOf("ঊ")),
-                Pair("ী", listOf("ঈ")),
-                Pair("র", listOf("ড়", "ঢ়", "্র")),
-                Pair("ট", listOf("ঠ")),
-                Pair("এ", listOf("ঐ", "ৈ")),
-                Pair("ু", listOf("উ")),
-                Pair("ি", listOf("ই")),
-                Pair("ও", listOf("ঔ", "ৌ")),
-                Pair("প", listOf("ফ"))
-            )
-            val r2 = listOf(
-                Pair("া", listOf("আ")),
-                Pair("স", listOf("শ", "ষ")),
-                Pair("ড", listOf("ঢ")),
-                Pair("ত", listOf("থ", "ৎ")),
-                Pair("গ", listOf("ঘ")),
-                Pair("হ", listOf("ঃ")),
-                Pair("জ", listOf("ঝ", "জ্ঞ")),
-                Pair("ক", listOf("খ", "ক্ষ")),
-                Pair("ল", listOf("্ল")),
-                Pair("ে", listOf("ৈ"))
-            )
-            val r3 = listOf(
-                Pair("য়", listOf("য", "্য")),
-                Pair("শ", listOf("ষ")),
-                Pair("চ", listOf("ছ")),
-                Pair("আ", listOf("অ")),
-                Pair("ব", listOf("ভ")),
-                Pair("ন", listOf("ণ", "ঞ")),
-                Pair("ম", listOf("ং")),
-                Pair("্", listOf("ঁ", "ঃ"))
-            )
-            listOf(
-                r1.map { directKey(it.first, it.second, showHint = showSymbolHints) },
-                r2.map { directKey(it.first, it.second, showHint = showSymbolHints) },
-                buildThirdRowWithShiftAndBackspace(
-                    r3.map { directKey(it.first, it.second, showHint = showSymbolHints) },
-                    false
+    private fun buildBanglaGboardRows(activeBanglaConsonant: String?): List<List<KeySpec>> {
+        val activeCons = activeBanglaConsonant?.takeIf { isBanglaConsonant(it) }
+
+        val row1: List<KeySpec> = if (activeCons != null) {
+            banglaMatraRowSpecs.map { matra ->
+                KeySpec(
+                    label = "$activeCons$matra",
+                    subLabel = null,
+                    action = KeyAction.BanglaMatra(consonant = activeCons, matra = matra),
+                    weight = 1f,
+                    isPrimaryAction = false
                 )
+            }
+        } else {
+            listOf("অ", "আ", "ই", "ঈ", "উ", "ঊ", "এ", "ঐ", "ও", "ঔ").map { vowel ->
+                KeySpec(label = vowel, action = KeyAction.Text(vowel), weight = 1f)
+            }
+        }
+
+        val row2 = listOf("ক", "খ", "গ", "ঘ", "ঙ", "চ", "ছ", "জ", "ঝ", "ঞ").map { ch ->
+            KeySpec(label = ch, action = KeyAction.Text(ch), weight = 1f)
+        }
+
+        val row3 = listOf("ট", "ঠ", "ড", "ঢ", "ণ", "ত", "থ", "দ", "ধ", "ন").map { ch ->
+            KeySpec(label = ch, action = KeyAction.Text(ch), weight = 1f)
+        }
+
+        val row4 = listOf("প", "ফ", "ব", "ভ", "ম", "য", "র", "ল", "শ", "ষ").map { ch ->
+            KeySpec(label = ch, action = KeyAction.Text(ch), weight = 1f)
+        }
+
+        val riKey: KeySpec = if (activeCons != null) {
+            KeySpec(
+                label = "${activeCons}ৃ",
+                action = KeyAction.BanglaMatra(consonant = activeCons, matra = "ৃ"),
+                weight = 1f
             )
         } else {
-            // Shift layer: স্বরবর্ণ, aspirated consonants, and যুক্তাক্ষর (conjuncts)
-            val r1 = listOf("ধ", "ঊ", "ঈ", "ড়", "ঠ", "ঐ", "উ", "ই", "ঔ", "ফ")
-            val r2 = listOf("অ", "ষ", "ঢ", "থ", "ঘ", "ঃ", "ঝ", "খ", "ং", "ৈ")
-            val r3 = listOf("য", "ক্ষ", "ছ", "জ্ঞ", "ভ", "ণ", "ঙ", "ঁ")
-            listOf(
-                r1.map { directKey(it) },
-                r2.map { directKey(it) },
-                buildThirdRowWithShiftAndBackspace(r3.map { directKey(it) }, true)
-            )
+            KeySpec(label = "ঋ", action = KeyAction.Text("ঋ"), weight = 1f)
         }
+
+        val diacriticKey = KeySpec(
+            label = "্",
+            subLabel = "ংঃ",
+            action = KeyAction.Text(
+                output = "্",
+                longPressOptions = listOf("্", "ং", "ঃ", "ঁ", "্র", "্য")
+            ),
+            weight = 1f,
+            isFunctional = true
+        )
+
+        val row5 = listOf(
+            KeySpec(label = "স", action = KeyAction.Text("স"), weight = 1f),
+            KeySpec(label = "হ", action = KeyAction.Text("হ"), weight = 1f),
+            KeySpec(label = "ড়", action = KeyAction.Text("ড়", listOf("ড", "ঢ়")), weight = 1f),
+            KeySpec(label = "ঢ়", action = KeyAction.Text("ঢ়", listOf("ঢ", "ড়")), weight = 1f),
+            KeySpec(label = "য়", action = KeyAction.Text("য়", listOf("য", "্য")), weight = 1f),
+            KeySpec(label = "ৎ", action = KeyAction.Text("ৎ", listOf("ত")), weight = 0.95f),
+            KeySpec(label = "্য", action = KeyAction.Text("্য", listOf("্র", "্ল", "্ব")), weight = 0.95f),
+            riKey,
+            diacriticKey,
+            KeySpec(label = "⌫", action = KeyAction.Backspace, weight = 1.15f, isFunctional = true)
+        )
+
+        return listOf(row1, row2, row3, row4, row5)
     }
 
     private fun buildHindiInscriptRows(shifted: Boolean): List<List<KeySpec>> {
@@ -460,13 +508,15 @@ object KeyboardLayoutProvider {
         showCommaKey: Boolean,
         showPeriodKey: Boolean
     ): List<KeySpec> {
+        val isBanglaDirect = language == KeyboardLanguageId.BN_PROBHAT
         val symLabel = if (layer == KeyboardLayer.SYMBOLS_1 || layer == KeyboardLayer.SYMBOLS_2) {
-            if (language == KeyboardLanguageId.BN_PROBHAT) "কখগ" else "ABC"
+            if (isBanglaDirect) "কখগ" else "ABC"
         } else {
-            "?123"
+            if (isBanglaDirect) "?১২৩" else "?123"
         }
         val period = language.periodChar
         val comma = if (language == KeyboardLanguageId.ARABIC || language == KeyboardLanguageId.URDU) "،" else ","
+        val spaceLabel = if (isBanglaDirect) "বাংলা" else language.nativeName
 
         // Distribute freed weight cleanly to Spacebar if Comma or Period key is hidden in Preferences
         var spaceWeight = 3.55f
@@ -475,8 +525,19 @@ object KeyboardLayoutProvider {
 
         return buildList {
             add(KeySpec(label = symLabel, action = KeyAction.ToggleSymbols, weight = 1.4f, isFunctional = true))
+            if (isBanglaDirect && showCommaKey) {
+                add(
+                    KeySpec(
+                        label = comma,
+                        subLabel = "☺",
+                        action = KeyAction.Text(comma, listOf(";", ":", "!", "?", "'", "\"")),
+                        weight = 0.9f,
+                        isFunctional = true
+                    )
+                )
+            }
             add(KeySpec(label = "🌐", action = KeyAction.Globe, weight = 1.0f, isFunctional = true))
-            if (showCommaKey) {
+            if (!isBanglaDirect && showCommaKey) {
                 add(
                     KeySpec(
                         label = comma,
@@ -486,7 +547,7 @@ object KeyboardLayoutProvider {
                     )
                 )
             }
-            add(KeySpec(label = language.nativeName, action = KeyAction.Space, weight = spaceWeight))
+            add(KeySpec(label = spaceLabel, action = KeyAction.Space, weight = spaceWeight))
             if (showPeriodKey) {
                 add(
                     KeySpec(

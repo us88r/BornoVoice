@@ -134,7 +134,7 @@ object KeyboardBackupCodec {
             hapticIntensity = settingsMap.floatOr("hapticIntensity", 0.6f).coerceIn(0f, 1f),
             keyPopupEnabled = settingsMap.boolOr("keyPopupEnabled", true),
             allCapsLock = settingsMap.boolOr("allCapsLock", false),
-            autoCapitalization = settingsMap.boolOr("autoCapitalization", true),
+            autoCapitalization = settingsMap.boolOr("autoCapitalization", false),
             doubleSpacePeriod = settingsMap.boolOr("doubleSpacePeriod", true),
             longPressDelayMs = settingsMap.intOr("longPressDelayMs", 280).coerceIn(150, 500),
             swipeDeleteEnabled = settingsMap.boolOr("swipeDeleteEnabled", true),

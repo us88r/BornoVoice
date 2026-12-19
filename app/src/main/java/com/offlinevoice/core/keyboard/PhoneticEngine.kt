@@ -28,19 +28,31 @@ object PhoneticEngine {
     }
 
     // -------------------------------------------------------------------------
-    // Avro-style Bangla Phonetic Engine
+    // Gboard-style Accurate Bangla Phonetic Engine (Avro / Transliteration)
     // -------------------------------------------------------------------------
 
     private val banglaDictionary: Map<String, List<String>> = mapOf(
-        "ami" to listOf("আমি", "অমি"),
-        "amar" to listOf("আমার"),
+        "ami" to listOf("আমি", "অমি", "আমী", "আম"),
+        "amar" to listOf("আমার", "অমর"),
         "amake" to listOf("আমাকে"),
+        "amader" to listOf("আমাদের"),
         "amra" to listOf("আমরা"),
         "tumi" to listOf("তুমি"),
         "tomar" to listOf("তোমার"),
         "tomake" to listOf("তোমাকে"),
+        "tomader" to listOf("তোমাদের"),
+        "tomra" to listOf("তোমরা"),
         "apni" to listOf("আপনি"),
         "apnar" to listOf("আপনার"),
+        "apnake" to listOf("আপনাকে"),
+        "apnader" to listOf("আপনাদের"),
+        "tini" to listOf("তিনি"),
+        "tar" to listOf("তার", "তাঁর"),
+        "tader" to listOf("তাদের"),
+        "ora" to listOf("ওরা"),
+        "oder" to listOf("ওদের"),
+        "se" to listOf("সে"),
+        "she" to listOf("সে"),
         "bhalo" to listOf("ভালো", "ভাল"),
         "valo" to listOf("ভালো", "ভাল"),
         "bhalobasha" to listOf("ভালোবাসা"),
@@ -51,47 +63,166 @@ object PhoneticEngine {
         "asi" to listOf("আছি", "আসি"),
         "acho" to listOf("আছো", "আছ"),
         "aso" to listOf("আছো", "এসো"),
+        "achis" to listOf("আছিস"),
         "ache" to listOf("আছে"),
         "ase" to listOf("আছে", "আসে"),
         "achen" to listOf("আছেন"),
         "kemon" to listOf("কেমন"),
+        "kamon" to listOf("কেমন"),
         "bangla" to listOf("বাংলা"),
         "bangladesh" to listOf("বাংলাদেশ"),
+        "bhasha" to listOf("ভাষা"),
+        "vasa" to listOf("ভাষা"),
         "dhaka" to listOf("ঢাকা"),
+        "kolkata" to listOf("কলকাতা"),
+        "calcutta" to listOf("কলকাতা"),
+        "kotulpur" to listOf("কোতুলপুর", "কতুলপুর"),
+        "bankura" to listOf("বাঁকুড়া", "বাঁকুড়া"),
+        "bishnupur" to listOf("বিষ্ণুপুর"),
+        "arambagh" to listOf("আরামবাগ"),
+        "purulia" to listOf("পুরুলিয়া", "পুরুলিয়া"),
+        "bardhaman" to listOf("বর্ধমান"),
+        "burdwan" to listOf("বর্ধমান"),
+        "medinipur" to listOf("মেদিনীপুর"),
+        "hooghly" to listOf("হুগলি"),
+        "howrah" to listOf("হাওড়া", "হাওড়া"),
+        "siliguri" to listOf("শিলিগুড়ি", "শিলিগুড়ি"),
+        "asansol" to listOf("আসানসোল"),
+        "durgapur" to listOf("দুর্গাপুর"),
+        "chattogram" to listOf("চট্টগ্রাম"),
+        "chittagong" to listOf("চট্টগ্রাম"),
+        "sylhet" to listOf("সিলেট"),
+        "rajshahi" to listOf("রাজশাহী"),
+        "khulna" to listOf("খুলনা"),
+        "barishal" to listOf("বরিশাল"),
+        "mymensingh" to listOf("ময়মনসিংহ"),
+        "rangpur" to listOf("রংপুর"),
+        "comilla" to listOf("কুমিল্লা"),
+        "cumilla" to listOf("কুমিল্লা"),
+        "india" to listOf("ইন্ডিয়া", "ভারত"),
+        "bharat" to listOf("ভারত"),
+        // Popular names & surnames
+        "rofikul" to listOf("রফিকুল", "রফিকূল", "রোফিকুল"),
+        "rafikul" to listOf("রফিকুল", "রফিকূল"),
+        "rafiqul" to listOf("রফিকুল", "রফিকূল"),
+        "gayen" to listOf("গায়েন", "গায়েন", "গায়ন"),
+        "gayan" to listOf("গায়েন", "গায়ন"),
+        "rahul" to listOf("রাহুল"),
+        "rohit" to listOf("রোহিত"),
+        "amit" to listOf("অমিত"),
+        "sumit" to listOf("সুমিত"),
+        "suman" to listOf("সুমন"),
+        "soumik" to listOf("সৌমিক"),
+        "sourav" to listOf("সৌরভ"),
+        "subham" to listOf("শুভম"),
+        "sujoy" to listOf("সুজয়"),
+        "sanjay" to listOf("সঞ্জয়"),
+        "ananya" to listOf("অনন্যা"),
+        "priya" to listOf("প্রিয়া"),
+        "puja" to listOf("পূজা"),
+        "karim" to listOf("করিম"),
+        "rahim" to listOf("রহিম"),
+        "shakib" to listOf("সাকিব", "শাকিব"),
+        "salman" to listOf("সালমান"),
+        "tanvir" to listOf("তানভীর"),
+        "tasnim" to listOf("তাসনিম"),
+        "nusrat" to listOf("নুসরাত"),
+        "fatima" to listOf("ফাতিমা"),
+        "ayesha" to listOf("আয়েশা"),
+        "imran" to listOf("ইমরান"),
+        "sohel" to listOf("সোহেল"),
+        "akash" to listOf("আকাশ"),
+        "bikash" to listOf("বিকাশ"),
+        "dipak" to listOf("দীপক"),
+        "ariful" to listOf("আরিফুল"),
+        "ashraful" to listOf("আশরাফুল"),
+        "kamrul" to listOf("কামরুল"),
+        "nazmul" to listOf("নাজমুল"),
+        "saiful" to listOf("সাইফুল"),
+        "mizanur" to listOf("মিজানুর"),
+        "faruk" to listOf("ফারুক"),
+        "hasan" to listOf("হাসান"),
+        "hossain" to listOf("হোসেন", "হোসাইন"),
+        "mondal" to listOf("মণ্ডল", "মন্ডল"),
+        "sarkar" to listOf("সরকার"),
+        "biswas" to listOf("বিশ্বাস"),
+        "das" to listOf("দাস"),
+        "roy" to listOf("রায়"),
+        "sen" to listOf("সেন"),
+        "ghosh" to listOf("ঘোষ"),
+        "bose" to listOf("বসু", "বোস"),
+        "mitra" to listOf("মিত্র"),
+        "dutta" to listOf("দত্ত"),
+        "pal" to listOf("পাল"),
+        "paul" to listOf("পাল"),
+        "halder" to listOf("হালদার"),
+        "naskar" to listOf("নস্কর"),
+        "khan" to listOf("খান"),
+        "ahmed" to listOf("আহমেদ", "আহমদ"),
+        "islam" to listOf("ইসলাম"),
+        "ali" to listOf("আলী", "আলি"),
+        "sheikh" to listOf("শেখ"),
+        "begum" to listOf("বেগম"),
+        "khatun" to listOf("খাতুন"),
+        "parvin" to listOf("পারভীন"),
+        "sultana" to listOf("সুলতানা"),
+        "chowdhury" to listOf("চৌধুরী"),
+        // Everyday vocabulary
         "dhonnobad" to listOf("ধন্যবাদ"),
         "donnobad" to listOf("ধন্যবাদ"),
         "shuvo" to listOf("শুভ"),
         "suvo" to listOf("শুভ"),
         "sokal" to listOf("সকাল"),
         "shokal" to listOf("সকাল"),
+        "bikal" to listOf("বিকাল"),
+        "sondha" to listOf("সন্ধ্যা"),
         "rat" to listOf("রাত"),
+        "din" to listOf("দিন"),
         "bondhu" to listOf("বন্ধু"),
-        "kothay" to listOf("কোথায়", "কোথায়"),
-        "kothai" to listOf("কোথায়", "কোথায়"),
+        "kothay" to listOf("কোথায়", "কোথায়"),
+        "kothai" to listOf("কোথায়", "কোথায়"),
+        "kotha" to listOf("কথা"),
         "keno" to listOf("কেন"),
         "ki" to listOf("কী", "কি"),
         "kikorcho" to listOf("কী করছো"),
         "korcho" to listOf("করছো", "করছ"),
         "korchi" to listOf("করছি"),
         "korbo" to listOf("করবো", "করব"),
+        "korben" to listOf("করবেন"),
+        "koren" to listOf("করেন"),
         "korte" to listOf("করতে"),
         "kore" to listOf("করে"),
         "hobe" to listOf("হবে"),
-        "hoyeche" to listOf("হয়েছে", "হয়েছে"),
-        "hoise" to listOf("হয়েছে", "হইছে"),
+        "hoye" to listOf("হয়ে", "হয়ে"),
+        "holo" to listOf("হলো", "হল"),
+        "chilo" to listOf("ছিল", "ছিলো"),
+        "hoyeche" to listOf("হয়েছে", "হয়েছে"),
+        "hoise" to listOf("হয়েছে", "হইছে"),
         "chai" to listOf("চাই"),
         "jabo" to listOf("যাবো", "যাব"),
         "jachi" to listOf("যাচ্ছি"),
         "aschi" to listOf("আসছি"),
         "ekhon" to listOf("এখন"),
+        "ekhane" to listOf("এখানে"),
+        "okhane" to listOf("ওখানে"),
+        "sekhane" to listOf("সেখানে"),
+        "jekhane" to listOf("যেখানে"),
+        "tokhon" to listOf("তখন"),
+        "jokhon" to listOf("যখন"),
+        "kokhon" to listOf("কখন"),
         "ajke" to listOf("আজকে"),
         "aj" to listOf("আজ"),
         "kal" to listOf("কাল"),
         "kalke" to listOf("কালকে"),
         "onek" to listOf("অনেক"),
         "khub" to listOf("খুব"),
+        "khobor" to listOf("খবর"),
+        "khabor" to listOf("খবর"),
         "sundor" to listOf("সুন্দর"),
         "shundor" to listOf("সুন্দর"),
+        "darun" to listOf("দারুণ", "দারুন"),
+        "priyo" to listOf("প্রিয়"),
+        "prothom" to listOf("প্রথম"),
         "thik" to listOf("ঠিক"),
         "salam" to listOf("সালাম"),
         "assalamu" to listOf("আসসালামু"),
@@ -100,20 +231,56 @@ object PhoneticEngine {
         "ha" to listOf("হ্যাঁ", "হা"),
         "hya" to listOf("হ্যাঁ"),
         "na" to listOf("না"),
+        "kintu" to listOf("কিন্তু"),
+        "jodi" to listOf("যদি"),
+        "tahole" to listOf("তাহলে"),
+        "jonno" to listOf("জন্য"),
+        "sathe" to listOf("সাথে"),
+        "theke" to listOf("থেকে"),
+        "kache" to listOf("কাছে"),
+        "dure" to listOf("দূরে"),
+        "sob" to listOf("সব"),
+        "sobai" to listOf("সবাই"),
+        "shobai" to listOf("সবাই"),
         "ektu" to listOf("একটু"),
         "pore" to listOf("পরে"),
         "age" to listOf("আগে"),
-        "bari" to listOf("বাড়ি", "বাড়ি"),
+        "bari" to listOf("বাড়ি", "বাড়ি"),
         "basa" to listOf("বাসা"),
+        "ghor" to listOf("ঘর"),
+        "bajar" to listOf("বাজার"),
+        "desh" to listOf("দেশ"),
+        "gram" to listOf("গ্রাম"),
+        "shohor" to listOf("শহর"),
         "kaj" to listOf("কাজ"),
-        "somoy" to listOf("সময়", "সময়"),
-        "shomoy" to listOf("সময়", "সময়"),
+        "mon" to listOf("মন"),
+        "naam" to listOf("নাম"),
+        "nam" to listOf("নাম"),
+        "manush" to listOf("মানুষ"),
+        "chele" to listOf("ছেলে"),
+        "meye" to listOf("মেয়ে"),
+        "somoy" to listOf("সময়", "সময়"),
+        "shomoy" to listOf("সময়", "সময়"),
         "taka" to listOf("টাকা"),
+        "jol" to listOf("জল"),
+        "pani" to listOf("পানি"),
+        "paani" to listOf("পানি"),
+        "khabar" to listOf("খাবার"),
+        "bhat" to listOf("ভাত"),
         "bhai" to listOf("ভাই"),
         "vai" to listOf("ভাই"),
+        "bon" to listOf("বোন"),
         "apu" to listOf("আপু"),
+        "dada" to listOf("দাদা"),
+        "didi" to listOf("দিদি"),
         "ma" to listOf("মা"),
-        "baba" to listOf("বাবা")
+        "baba" to listOf("বাবা"),
+        "hello" to listOf("হ্যালো", "হেলো"),
+        "hi" to listOf("হাই"),
+        "bye" to listOf("বাই"),
+        "ok" to listOf("ওকে", "ঠিক আছে"),
+        "thanks" to listOf("থ্যাংকস", "ধন্যবাদ"),
+        "sorry" to listOf("সরি", "দুঃখিত")
     )
 
     private val banglaVowels = listOf(
@@ -155,13 +322,13 @@ object PhoneticEngine {
         "bh" to "ভ",
         "sh" to "শ",
         "Sh" to "ষ",
-        "rh" to "ঢ়",
-        "Rh" to "ঢ়",
+        "rh" to "ঢ়",
+        "Rh" to "ঢ়",
         "T" to "ট",
         "D" to "ড",
         "N" to "ণ",
         "S" to "ষ",
-        "R" to "ড়",
+        "R" to "ড়",
         "k" to "ক",
         "g" to "গ",
         "c" to "চ",
@@ -175,7 +342,7 @@ object PhoneticEngine {
         "v" to "ভ",
         "m" to "ম",
         "z" to "য",
-        "y" to "য়",
+        "y" to "য়",
         "r" to "র",
         "l" to "ল",
         "s" to "স",
@@ -185,104 +352,174 @@ object PhoneticEngine {
         "x" to "ক্স"
     )
 
+    // Real Bengali consonant clusters that should form যুক্তাক্ষর (virama ্ join),
+    // avoiding false joins like "l + p" inside "kotulpur" -> কোতুলপুর.
+    private val banglaValidConjuncts: Set<String> = setOf(
+        "kk", "kt", "kr", "kl", "kw", "ky", "km", "kn", "ksh",
+        "gr", "gl", "gn", "gy", "gd", "ghr",
+        "ngk", "ngg", "nc", "nj",
+        "cc", "ch", "cr", "cy",
+        "jj", "jr", "jy", "jn",
+        "tt", "tr", "tw", "ty", "tm", "tn", "tth",
+        "dd", "dr", "dw", "dy", "dm", "dn", "dg", "db", "dh", "ddh",
+        "nt", "nd", "nn", "nm", "ny", "nr", "nth", "ndh", "nT", "nD", "ns", "nk", "ng",
+        "pp", "pt", "pr", "pl", "py", "pn", "ps",
+        "bb", "bd", "br", "bl", "by", "bj",
+        "mm", "mp", "mb", "mr", "ml", "my", "mn", "ms", "mh",
+        "sk", "st", "sp", "sr", "sl", "sw", "sy", "sm", "sn", "sth", "sh",
+        "ll", "ly", "lw",
+        "hr", "hl", "hm", "hn", "hy", "hw",
+        "bdh", "bhr", "phr", "khr", "thr", "dhr", "shr"
+    )
+
+    private fun normalizeInputForAvro(raw: String): String {
+        if (raw.isEmpty()) return raw
+        // If user capitalized only the first letter (e.g. Auto-Cap or Shift: "Ami", "Rofikul", "Kotulpur", "Gayen"),
+        // treat the leading capital as lowercase so it matches natural phonetic rules cleanly.
+        val restAllLower = raw.length == 1 || raw.substring(1).none { it.isUpperCase() }
+        return if (raw[0].isUpperCase() && restAllLower) {
+            raw[0].lowercaseChar() + raw.substring(1)
+        } else {
+            raw
+        }
+    }
+
     private fun suggestBanglaAvro(raw: String): List<String> {
         val lower = raw.lowercase()
+        val normalized = normalizeInputForAvro(raw)
         val results = LinkedHashSet<String>()
 
+        // 1. Exact dictionary matches first (highest accuracy for words, names, places)
         banglaDictionary[lower]?.let { results.addAll(it) }
-        results.add(transliterateBanglaAvro(raw))
 
-        // Add prefix matches from dictionary for faster typing
+        // 2. Smart rule-based transliteration (with place-suffix o-kar awareness)
+        val preferOpenOKar = lower.endsWith("pur") ||
+            lower.endsWith("bari") ||
+            lower.endsWith("bazar") ||
+            lower.endsWith("para") ||
+            lower.endsWith("nagar") ||
+            lower.endsWith("ganj") ||
+            lower.endsWith("daha") ||
+            lower.endsWith("ghat") ||
+            lower.endsWith("hat") ||
+            lower.endsWith("gram") ||
+            lower.endsWith("bad")
+        if (preferOpenOKar) {
+            results.add(transliterateBanglaAvro(normalized, openSyllableOKar = true))
+            results.add(transliterateBanglaAvro(normalized, openSyllableOKar = false))
+        } else {
+            results.add(transliterateBanglaAvro(normalized, openSyllableOKar = false))
+            val oKarVariant = transliterateBanglaAvro(normalized, openSyllableOKar = true)
+            results.add(oKarVariant)
+        }
+
+        // 3. Common phonetic alternate spellings (e.g., হ্রস্ব/দীর্ঘ ই-কার ও উ-কার, বিসর্গ)
+        val primary = results.firstOrNull().orEmpty()
+        if (primary.isNotEmpty()) {
+            if (primary.contains('ি')) results.add(primary.replaceFirst('ি', 'ী'))
+            if (primary.contains('ু')) results.add(primary.replaceFirst('ু', 'ূ'))
+            if (primary.contains('ী')) results.add(primary.replaceFirst('ী', 'ি'))
+            if (primary.contains('ূ')) results.add(primary.replaceFirst('ূ', 'ু'))
+            if (primary.contains("য়")) results.add(primary.replace("য়", "য়"))
+            if (primary.contains("ড়")) results.add(primary.replace("ড়", "ড়"))
+        }
+
+        // 4. Dictionary prefix completions for faster typing & expanded grid
         if (lower.length >= 2) {
             banglaDictionary.entries
                 .asSequence()
                 .filter { it.key.startsWith(lower) && it.key != lower }
-                .take(2)
-                .forEach { results.add(it.value.first()) }
+                .take(8)
+                .forEach { entry -> results.addAll(entry.value.take(2)) }
         }
 
         results.add(raw) // Always allow raw English/Banglish passthrough
-        return results.take(5)
+        return results.filter { it.isNotEmpty() }.take(16)
     }
 
-    fun transliterateBanglaAvro(input: String): String {
+    fun transliterateBanglaAvro(input: String, openSyllableOKar: Boolean = false): String {
+        val text = normalizeInputForAvro(input)
         val sb = StringBuilder()
         var i = 0
-        var prevWasConsonant = false
+        var prevConsKey: String? = null
 
-        while (i < input.length) {
-            val ch = input[i]
+        while (i < text.length) {
+            val ch = text[i]
             when (ch) {
                 '.' -> {
                     sb.append('।')
-                    prevWasConsonant = false
+                    prevConsKey = null
                     i++
                     continue
                 }
                 '^' -> {
                     sb.append('ঁ')
-                    prevWasConsonant = false
+                    prevConsKey = null
                     i++
                     continue
                 }
                 ':' -> {
                     sb.append('ঃ')
-                    prevWasConsonant = false
+                    prevConsKey = null
                     i++
                     continue
                 }
             }
             if (ch in '0'..'9') {
                 sb.append(('০'.code + (ch - '0')).toChar())
-                prevWasConsonant = false
+                prevConsKey = null
                 i++
                 continue
             }
 
-            // Try consonant match first
+            // Try consonant match first (case-sensitive match, then lowercase fallback for mid-word caps)
             val consMatch = banglaConsonants.firstOrNull { (key, _) ->
-                input.startsWith(key, startIndex = i)
+                text.startsWith(key, startIndex = i)
+            } ?: banglaConsonants.firstOrNull { (key, _) ->
+                key.all { it.isLowerCase() } && text.startsWith(key, startIndex = i, ignoreCase = true)
             }
             if (consMatch != null) {
-                if (prevWasConsonant && consMatch.first != "ng") {
-                    // Join consecutive consonants into conjunct when appropriate (e.g., "nd", "kt", "st", "pr")
-                    val nextIndex = i + consMatch.first.length
-                    val hasFollowingVowel = nextIndex < input.length &&
-                        banglaVowels.any { (vk, _) -> input.startsWith(vk, startIndex = nextIndex) }
-                    if (hasFollowingVowel || consMatch.first in setOf("r", "l", "y", "t", "d", "k", "p", "b", "m", "n")) {
+                val curKey = consMatch.first
+                val prevKey = prevConsKey
+                if (prevKey != null && prevKey != "ng" && curKey != "ng") {
+                    val pair = prevKey.lowercase() + curKey.lowercase()
+                    if (pair in banglaValidConjuncts) {
                         sb.append('্')
                     }
                 }
                 sb.append(consMatch.second)
-                prevWasConsonant = consMatch.first != "ng"
-                i += consMatch.first.length
+                prevConsKey = curKey
+                i += curKey.length
                 continue
             }
 
-            // Try vowel match
+            // Try vowel match (case-sensitive match, then lowercase fallback)
             val vowelMatch = banglaVowels.firstOrNull { (key, _) ->
-                input.startsWith(key, startIndex = i)
+                text.startsWith(key, startIndex = i)
+            } ?: banglaVowels.firstOrNull { (key, _) ->
+                key.all { it.isLowerCase() } && text.startsWith(key, startIndex = i, ignoreCase = true)
             }
             if (vowelMatch != null) {
-                if (prevWasConsonant) {
-                    // Inherent 'o' after consonant is silent in Bengali unless explicitly at end or 'O'
-                    if (vowelMatch.first == "o" && i + 1 < input.length) {
-                        // inherent vowel, no kar needed mid-word
-                    } else if (vowelMatch.first == "o") {
-                        sb.append('ো')
-                    } else {
-                        sb.append(vowelMatch.second.second)
+                if (prevConsKey != null) {
+                    val vKey = vowelMatch.first
+                    when {
+                        vKey == "o" && i + 1 >= text.length -> sb.append('ো')
+                        vKey == "o" && openSyllableOKar && i == 1 -> sb.append('ো')
+                        vKey == "o" -> {
+                            // Inherent vowel mid-word unless explicitly uppercase 'O' or open-syllable variant
+                        }
+                        else -> sb.append(vowelMatch.second.second)
                     }
                 } else {
                     sb.append(vowelMatch.second.first)
                 }
-                prevWasConsonant = false
+                prevConsKey = null
                 i += vowelMatch.first.length
                 continue
             }
 
             sb.append(ch)
-            prevWasConsonant = false
+            prevConsKey = null
             i++
         }
         return sb.toString()
