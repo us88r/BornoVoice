@@ -839,4 +839,84 @@ class CoreVoicePipelineTest {
         assertEquals(CaptchaKind.MATH, mathFromScreen?.kind)
         assertEquals("32", mathFromScreen?.answer)
     }
+
+    @Test
+    fun captchaAndOtpFieldsAreStrictlySeparatedAndNonOtpCodesIgnored() {
+        // OTP / 2FA fields must never be treated as captcha fields
+        assertFalse(CaptchaSolver.isCaptchaField(hintText = "Enter OTP"))
+        assertFalse(CaptchaSolver.isCaptchaField(hintText = "Verification code"))
+        assertFalse(CaptchaSolver.isCaptchaField(hintText = "Enter the code"))
+        assertFalse(CaptchaSolver.isCaptchaField(labelText = "2FA code"))
+        assertFalse(CaptchaSolver.isCaptchaField(viewIdResourceName = "com.bank:id/otp_input"))
+
+        // Portal captcha fields must still be detected cleanly
+        assertTrue(CaptchaSolver.isCaptchaField(hintText = "Enter security code"))
+        assertTrue(CaptchaSolver.isCaptchaField(labelText = "Type the characters shown in image"))
+        assertTrue(CaptchaSolver.isCaptchaField(labelText = "Captcha"))
+        assertTrue(CaptchaSolver.isLikelyCaptchaImageHint(contentDescription = "captcha image"))
+        assertTrue(CaptchaSolver.isLikelyCaptchaImageHint(contentDescription = "Refresh security code"))
+
+        // Captcha, Aadhaar, mobile, and postal fields must never be treated as OTP fields
+        assertFalse(OtpDetector.isOtpField(OtpDetector.TYPE_CLASS_TEXT, hintText = "Enter captcha"))
+        assertFalse(OtpDetector.isOtpField(OtpDetector.TYPE_CLASS_TEXT, hintText = "Enter security code"))
+        assertFalse(OtpDetector.isOtpField(OtpDetector.TYPE_CLASS_NUMBER, hintText = "Aadhaar number"))
+        assertFalse(OtpDetector.isOtpField(OtpDetector.TYPE_CLASS_NUMBER, hintText = "Mobile number"))
+        assertFalse(OtpDetector.isOtpField(OtpDetector.TYPE_CLASS_NUMBER, hintText = "Postal code"))
+
+        // Non-OTP contextual numbers must be ignored by extractOtpCode
+        assertNull(OtpDetector.extractOtpCode("Your PIN code is 110001 for delivery."))
+        assertNull(OtpDetector.extractOtpCode("Request failed with error code 404."))
+        assertNull(OtpDetector.extractOtpCode("Branch IFSC code 500032 updated."))
+        assertNull(OtpDetector.extractOtpCode("Captcha code is 847291."))
+        assertNull(OtpDetector.extractOtpCode("Ref code 987654 confirmed."))
+    }
+
+    @Test
+    fun smartEnterActionUsesRawEnterKeyForTermuxAndTerminalApps() {
+        val termux = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_DONE,
+            inputType = OtpDetector.TYPE_CLASS_TEXT,
+            packageName = "com.termux"
+        )
+        assertFalse(termux.shouldSubmitAction)
+        assertTrue(termux.preferRawEnterKey)
+
+        val typeNull = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_UNSPECIFIED,
+            inputType = SmartEnterAction.TYPE_NULL
+        )
+        assertFalse(typeNull.shouldSubmitAction)
+        assertTrue(typeNull.preferRawEnterKey)
+
+        val noneAction = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_NONE,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertFalse(noneAction.shouldSubmitAction)
+        assertTrue(noneAction.preferRawEnterKey)
+
+        val unspecified = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_UNSPECIFIED,
+            inputType = OtpDetector.TYPE_CLASS_TEXT
+        )
+        assertFalse(unspecified.shouldSubmitAction)
+        assertTrue(unspecified.preferRawEnterKey)
+
+        val go = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_GO,
+            inputType = OtpDetector.TYPE_CLASS_TEXT,
+            packageName = "com.android.chrome"
+        )
+        assertTrue(go.shouldSubmitAction)
+        assertFalse(go.preferRawEnterKey)
+
+        val search = SmartEnterAction.resolve(
+            imeOptions = SmartEnterAction.IME_ACTION_SEARCH,
+            inputType = OtpDetector.TYPE_CLASS_TEXT,
+            packageName = "com.android.chrome"
+        )
+        assertTrue(search.shouldSubmitAction)
+        assertFalse(search.preferRawEnterKey)
+    }
 }
+

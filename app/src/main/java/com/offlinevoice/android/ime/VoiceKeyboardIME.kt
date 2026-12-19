@@ -789,24 +789,42 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             imeOptions = info?.imeOptions ?: 0,
             inputType = info?.inputType ?: 0,
             actionLabel = info?.actionLabel?.toString(),
-            actionId = info?.actionId ?: 0
+            actionId = info?.actionId ?: 0,
+            packageName = info?.packageName
         )
         if (::keyboardCanvasView.isInitialized) {
             keyboardCanvasView.setEnterAction(currentEnterSpec)
         }
     }
 
+    private fun isCurrentFieldStrictlyOtp(info: EditorInfo? = currentInputEditorInfo): Boolean {
+        if (info == null) return false
+        val autofillHints = if (::otpController.isInitialized) {
+            otpController.extractAutofillHints(info)
+        } else {
+            emptyList()
+        }
+        return OtpDetector.isOtpField(
+            inputType = info.inputType,
+            autofillHints = autofillHints,
+            hintText = info.hintText?.toString(),
+            labelText = info.label?.toString(),
+            fieldName = info.fieldName?.toString()
+        )
+    }
+
     private fun handleDetectedOtp(code: String, shouldAutoFill: Boolean) {
         if (code.isBlank() || isSequentialFillActive) return
         val ic = currentInputConnection
-        if (shouldAutoFill && ic != null) {
+        val verifiedOtpField = isCurrentFieldStrictlyOtp() && !isCurrentFieldCaptchaField()
+        if (shouldAutoFill && verifiedOtpField && ic != null) {
             val before = ic.getTextBeforeCursor(20, 0)?.toString().orEmpty()
             val after = ic.getTextAfterCursor(20, 0)?.toString().orEmpty()
             if (before.isEmpty() && after.isEmpty()) {
                 otpController.markOtpConsumed(code)
                 activeDetectedOtp = null
                 refreshSuggestionsUI()
-                commitDigitsSequentially(code) { committedCount ->
+                commitDigitsSequentially(code, allowBoxAdvance = true) { committedCount ->
                     if (committedCount <= 0) {
                         otpController.markAutoFillAttemptFailed(code)
                         activeDetectedOtp = code
@@ -857,6 +875,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun isCurrentFieldCaptchaField(info: EditorInfo? = currentInputEditorInfo): Boolean {
         if (info == null) return false
+        if (isCurrentFieldStrictlyOtp(info)) return false
         return CaptchaSolver.isCaptchaField(
             hintText = info.hintText?.toString(),
             labelText = info.label?.toString(),
@@ -865,6 +884,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun evaluateCaptchaOnInputStart(info: EditorInfo?) {
+        // Never leak screen/captcha text into verified OTP fields
+        if (isCurrentFieldStrictlyOtp(info)) {
+            activeDetectedCaptcha = null
+            return
+        }
         val store = BornoVoiceApplication.container(this).screenCaptchaStore
         val isCaptcha = isCurrentFieldCaptchaField(info)
         val fresh = store.getFreshUnconsumedCaptcha()
@@ -880,7 +904,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
             if (BornoAccessibilityService.isConnected()) {
                 BornoAccessibilityService.getInstance()?.requestManualScreenScan { scanned ->
-                    if (scanned != null && isCurrentFieldCaptchaField()) {
+                    if (scanned != null && isCurrentFieldCaptchaField() && !isCurrentFieldStrictlyOtp()) {
                         val nowIc = currentInputConnection
                         val nowEmpty = nowIc?.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
                             nowIc?.getTextAfterCursor(16, 0).isNullOrEmpty()
@@ -908,12 +932,19 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         activeDetectedCaptcha = null
         refreshSuggestionsUI()
 
-        commitDigitsSequentially(answer) { committedCount ->
-            val filled = if (committedCount > 0) {
+        // Captcha fields are single-box text/number inputs: disable Tab/NEXT box jumping
+        commitDigitsSequentially(answer, allowBoxAdvance = false) { committedCount ->
+            val currentBefore = runCatching {
+                currentInputConnection?.getTextBeforeCursor(answer.length + 4, 0)?.toString()
+            }.getOrNull()
+            val clearlyAccepted = committedCount > 0 &&
+                (currentBefore == null || currentBefore.contains(answer))
+            val filled = if (clearlyAccepted) {
                 true
             } else {
                 // Fallback to Accessibility ACTION_SET_TEXT / ACTION_PASTE preserving exact case
-                BornoAccessibilityService.getInstance()?.fillTextIntoFocusedField(answer) == true
+                BornoAccessibilityService.getInstance()?.fillTextIntoFocusedField(answer) == true ||
+                    committedCount > 0
             }
             if (filled) {
                 feedbackHelper.triggerKeyFeedback(currentSettings)
@@ -984,6 +1015,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
      */
     private fun commitDigitsSequentially(
         sequence: String,
+        allowBoxAdvance: Boolean = true,
         onCompleted: (committedCount: Int) -> Unit = {}
     ) {
         if (sequence.isEmpty()) {
@@ -1010,7 +1042,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         continue
                     }
 
-                    delay(50L)
+                    delay(if (allowBoxAdvance) 50L else 22L)
+
+                    if (!allowBoxAdvance) {
+                        if (firstTryOk) {
+                            committedCount++
+                        }
+                        continue
+                    }
 
                     val icAfter = currentInputConnection
                     val nowBefore = runCatching { icAfter?.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
@@ -1146,6 +1185,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         serviceScope.launch {
             container.screenCaptchaStore.latestCaptcha.collectLatest { solution ->
                 if (isSequentialFillActive) return@collectLatest
+                if (isCurrentFieldStrictlyOtp()) {
+                    activeDetectedCaptcha = null
+                    if (::suggestionStripScroll.isInitialized) {
+                        refreshSuggestionsUI()
+                    }
+                    return@collectLatest
+                }
                 activeDetectedCaptcha = solution
                 if (solution != null &&
                     isInputViewShown &&
@@ -1555,16 +1601,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         ic.setComposingText(composingBuffer.toString(), 1)
                     }
                 } else {
-                    val selected = ic.getSelectedText(0)
-                    if (!selected.isNullOrEmpty()) {
-                        ic.commitText("", 1)
-                        shadowCurrentWord.clear()
-                    } else {
-                        ic.deleteSurroundingText(1, 0)
-                        if (shadowCurrentWord.isNotEmpty()) {
-                            shadowCurrentWord.deleteCharAt(shadowCurrentWord.length - 1)
-                        }
-                    }
+                    performSmartBackspace(ic)
                 }
                 updateAutoShiftAfterEdit()
                 refreshSuggestionsUI()
@@ -1616,6 +1653,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     shadowCurrentWord.clear()
                 }
                 val isCaptchaEmpty = isCurrentFieldCaptchaField() &&
+                    !isCurrentFieldStrictlyOtp() &&
                     ic.getTextBeforeCursor(16, 0).isNullOrEmpty() &&
                     ic.getTextAfterCursor(16, 0).isNullOrEmpty()
                 if (isCaptchaEmpty) {
@@ -1631,18 +1669,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     }
                 }
                 updateSmartEnterSpec(currentInputEditorInfo)
-                if (currentEnterSpec.shouldSubmitAction) {
-                    val actionHandled = ic.performEditorAction(currentEnterSpec.imeActionId)
-                    if (!actionHandled) {
-                        val defaultHandled = sendDefaultEditorAction(true)
-                        if (!defaultHandled) {
-                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-                        }
-                    }
-                } else {
-                    ic.commitText("\n", 1)
-                }
+                performSmartEnter(ic, currentInputEditorInfo)
                 updateAutoShiftAfterEdit()
                 refreshSuggestionsUI()
             }
@@ -1687,6 +1714,93 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 togglePanel(ActivePanel.EMOJI)
             }
         }
+    }
+
+    /**
+     * Reliable Backspace handler across native EditTexts, WebView/JS OTP boxes, and terminals:
+     * - Clears active selection when present
+     * - Sends raw `KEYCODE_DEL` directly when in terminal/`TYPE_NULL` apps or when
+     *   `getTextBeforeCursor` is null/empty (so empty `maxlength=1` web OTP boxes erase & step back)
+     * - Falls back immediately to `KEYCODE_DEL` if `deleteSurroundingText(1, 0)` returns `false`
+     */
+    private fun performSmartBackspace(ic: android.view.inputmethod.InputConnection) {
+        val selected = runCatching { ic.getSelectedText(0) }.getOrNull()
+        if (!selected.isNullOrEmpty()) {
+            val cleared = runCatching { ic.commitText("", 1) }.getOrDefault(false)
+            if (!cleared) {
+                dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+            }
+            shadowCurrentWord.clear()
+            return
+        }
+
+        val info = currentInputEditorInfo
+        val isTerminalOrNull = SmartEnterAction.isTerminalPackage(info?.packageName) ||
+            (info?.inputType ?: 0) == SmartEnterAction.TYPE_NULL
+        val before = runCatching { ic.getTextBeforeCursor(4, 0)?.toString() }.getOrNull()
+
+        if (isTerminalOrNull || before.isNullOrEmpty()) {
+            dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+        } else {
+            val deleted = runCatching { ic.deleteSurroundingText(1, 0) }.getOrDefault(false)
+            if (!deleted) {
+                dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL)
+            }
+        }
+        if (shadowCurrentWord.isNotEmpty()) {
+            shadowCurrentWord.deleteCharAt(shadowCurrentWord.length - 1)
+        }
+    }
+
+    /**
+     * Reliable Enter handler across Termux/SSH terminals, WebViews, single-line forms, and chat apps:
+     * - Calls `performEditorAction(actionId)` when an explicit IME action is requested without
+     *   `IME_FLAG_NO_ENTER_ACTION`
+     * - Otherwise sends raw `KeyEvent.KEYCODE_ENTER` (`ACTION_DOWN` + `ACTION_UP`) directly via
+     *   `InputConnection.sendKeyEvent(...)` so terminal emulators (e.g. Termux) execute commands
+     *   like `exit`, falling back to `commitText("\n", 1)` only if a non-terminal editor rejects key events
+     */
+    private fun performSmartEnter(
+        ic: android.view.inputmethod.InputConnection,
+        info: EditorInfo?
+    ) {
+        val isTerminalOrNull = SmartEnterAction.isTerminalPackage(info?.packageName) ||
+            (info?.inputType ?: 0) == SmartEnterAction.TYPE_NULL
+        if (currentEnterSpec.shouldSubmitAction && !isTerminalOrNull) {
+            val actionHandled = runCatching {
+                ic.performEditorAction(currentEnterSpec.imeActionId)
+            }.getOrDefault(false)
+            if (!actionHandled) {
+                val defaultHandled = runCatching { sendDefaultEditorAction(true) }.getOrDefault(false)
+                if (!defaultHandled) {
+                    dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_ENTER)
+                }
+            }
+            return
+        }
+
+        val sentRaw = dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_ENTER)
+        if (!sentRaw && !isTerminalOrNull) {
+            runCatching { ic.commitText("\n", 1) }
+        }
+    }
+
+    private fun dispatchRawKeyEvent(
+        ic: android.view.inputmethod.InputConnection,
+        keyCode: Int
+    ): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        val downOk = runCatching {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0))
+        }.getOrDefault(false)
+        val upOk = runCatching {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, 0))
+        }.getOrDefault(false)
+        if (downOk && upOk) return true
+        return runCatching {
+            sendDownUpKeyEvents(keyCode)
+            true
+        }.getOrDefault(false)
     }
 
     override fun onBackspaceWordSwipe() {

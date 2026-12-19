@@ -129,8 +129,35 @@ object OtpDetector {
     private val PHONE_OR_HELPLINE_CONTEXT_REGEX = Regex("""(?i)(?:helpline|call|contact|support|phone|mobile|hotline|tel|dial|customer care)\s*[:\-]?\s*$""")
     private val EXPIRY_SUFFIX_REGEX = Regex("""(?i)^\s*(?:min|mins|minute|minutes|sec|secs|second|seconds|hr|hrs|hour|hours|days?)\b""")
 
+    private val OTP_FIELD_EXCLUSIONS = listOf(
+        "captcha",
+        "security code",
+        "math captcha",
+        "aadhaar",
+        "aadhar",
+        "mobile number",
+        "phone number",
+        "amount",
+        "quantity",
+        "price",
+        "zip code",
+        "postal code",
+        "pin code",
+        "ifsc",
+        "account number",
+        "date of birth",
+        "dob",
+        "ক্যাপচা",
+        "कैप्चा"
+    )
+
+    private val NON_OTP_CONTEXT_REGEX = Regex(
+        """(?i)(?:pin\s*code|postal\s*code|zip\s*code|error\s*code|ifsc(?:\s*code)?|branch\s*code|captcha(?:\s*code)?|security\s*code\s*shown|tracking(?:\s*(?:id|no|number|code))?|order\s*(?:id|no|number)|ref(?:erence)?\s*(?:no|id|code))\s*(?:is|[:\-=])?\s*$"""
+    )
+
     /**
      * Determines whether the focused host input field is likely expecting an OTP / 2FA code.
+     * Explicitly excludes captcha, Aadhaar, mobile/phone, amount, and postal code fields.
      */
     fun isOtpField(
         inputType: Int,
@@ -139,6 +166,22 @@ object OtpDetector {
         labelText: String? = null,
         fieldName: String? = null
     ): Boolean {
+        val combinedMeta = listOfNotNull(hintText, labelText, fieldName)
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+
+        // Never classify captcha / Aadhaar / phone / postal fields as OTP fields
+        val hasExplicitOtpWord = combinedMeta.contains("otp") ||
+            combinedMeta.contains("one-time") ||
+            combinedMeta.contains("one time") ||
+            combinedMeta.contains("2fa") ||
+            combinedMeta.contains("totp") ||
+            combinedMeta.contains("ওটিপি") ||
+            combinedMeta.contains("ओटीपी")
+        if (!hasExplicitOtpWord && combinedMeta.isNotBlank() && OTP_FIELD_EXCLUSIONS.any { combinedMeta.contains(it) }) {
+            return false
+        }
+
         // 1. Explicit Android autofillHints (e.g. View.AUTOFILL_HINT_SMS_OTP, "oneTimeCode", "2fa")
         for (rawHint in autofillHints) {
             val normalized = rawHint.lowercase(Locale.ROOT).replace("_", "").replace(" ", "")
@@ -148,9 +191,6 @@ object OtpDetector {
         }
 
         // 2. Hint / label / fieldName keyword match
-        val combinedMeta = listOfNotNull(hintText, labelText, fieldName)
-            .joinToString(" ")
-            .lowercase(Locale.ROOT)
         if (combinedMeta.isNotBlank() && OTP_FIELD_KEYWORDS.any { combinedMeta.contains(it) }) {
             return true
         }
@@ -158,10 +198,10 @@ object OtpDetector {
         // 3. Number password (PIN / OTP boxes) or single-digit numeric OTP fields
         val inputClass = inputType and TYPE_MASK_CLASS
         val variation = inputType and TYPE_MASK_VARIATION
-        if (inputClass == TYPE_CLASS_NUMBER && variation == TYPE_NUMBER_VARIATION_PASSWORD) {
+        if (inputClass == TYPE_CLASS_NUMBER && variation == TYPE_NUMBER_VARIATION_PASSWORD && !combinedMeta.contains("atm")) {
             return true
         }
-        if (inputClass == TYPE_CLASS_NUMBER && combinedMeta.contains("code")) {
+        if (inputClass == TYPE_CLASS_NUMBER && combinedMeta.contains("code") && !combinedMeta.contains("zip") && !combinedMeta.contains("postal")) {
             return true
         }
 
@@ -283,9 +323,10 @@ object OtpDetector {
             val before = normalized.substring(maxOf(0, start - 28), start)
             val after = normalized.substring(end, minOf(normalized.length, end + 18))
 
-            // Skip currency amounts ("Rs. 1500", "৳5000") and helpline numbers ("Helpline: 16247")
+            // Skip currency amounts ("Rs. 1500", "৳5000"), helplines, and non-OTP codes ("PIN code: 110001")
             if (CURRENCY_PREFIX_REGEX.containsMatchIn(before)) continue
             if (PHONE_OR_HELPLINE_CONTEXT_REGEX.containsMatchIn(before)) continue
+            if (NON_OTP_CONTEXT_REGEX.containsMatchIn(before)) continue
             if (EXPIRY_SUFFIX_REGEX.containsMatchIn(after)) continue
             if (!hasContextKeyword && isLikelyStandaloneYear(code)) continue
 

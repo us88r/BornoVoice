@@ -46,7 +46,8 @@ class OtpAutoFillController(
     companion object {
         private const val TAG = "OtpAutoFillController"
         private const val OTP_FRESHNESS_WINDOW_MS = OtpInboxStore.FRESHNESS_WINDOW_MS
-        private const val NUMERIC_FIELD_LIVE_AUTOFILL_WINDOW_MS = 45_000L
+        private const val LIVE_SMS_AUTOFILL_WINDOW_MS = 60_000L
+        private val TRUSTED_LIVE_SMS_SOURCES = setOf("SMS", "SMS Retriever")
     }
 
     private val appContext = context.applicationContext
@@ -137,38 +138,40 @@ class OtpAutoFillController(
             unregisterSmsRetrieverReceiver()
         }
 
-        // 1. Check live shared OTP store first (populated by SMS broadcast & NotificationListener)
+        // 1. Check live shared OTP store first (only fresh live SMS auto-fills on verified OTP fields)
         val liveEntry = otpInboxStore.getFreshUnconsumedOtp()
         if (liveEntry != null) {
             evaluateAndDispatch(
                 code = liveEntry.code,
                 receivedAtMs = liveEntry.receivedAtMs,
-                isFromTrustedOtpChannel = liveEntry.source != "Clipboard"
+                isFromLiveIncomingSms = liveEntry.source in TRUSTED_LIVE_SMS_SOURCES
             )
             return
         }
 
-        // 2. If READ_SMS is granted, query recent SMS inbox messages safely (non-blocking)
-        if (hasReadSmsPermission() && (isOtpFieldFocused || isNumericFieldFocused)) {
+        // 2. If READ_SMS is granted on an OTP field, query recent SMS inbox as suggestion chip only
+        if (hasReadSmsPermission() && isOtpFieldFocused) {
             queryRecentSmsInboxAsync()
         }
 
-        // 3. Check current system clipboard
-        if (inspectSystemClipboard()) {
+        // 3. Check current system clipboard only as a suggestion chip (never auto-filled blindly)
+        if (isOtpFieldFocused && inspectSystemClipboard()) {
             return
         }
 
-        // 4. Inspect recent clipboard history entries (e.g. copied from banking notification)
-        val now = System.currentTimeMillis()
-        for (item in clipboardHistory.items.value) {
-            if ((now - item.timestampMs) > OTP_FRESHNESS_WINDOW_MS) continue
-            val extracted = OtpDetector.extractOtpCode(
-                message = item.text,
-                requireContextKeyword = !isOtpFieldFocused
-            )
-            if (!extracted.isNullOrEmpty()) {
-                otpInboxStore.publishOtp(extracted, source = "Clipboard", receivedAtMs = item.timestampMs)
-                return
+        // 4. Inspect recent clipboard history only for verified OTP fields (suggestion chip only)
+        if (isOtpFieldFocused) {
+            val now = System.currentTimeMillis()
+            for (item in clipboardHistory.items.value) {
+                if ((now - item.timestampMs) > OTP_FRESHNESS_WINDOW_MS) continue
+                val extracted = OtpDetector.extractOtpCode(
+                    message = item.text,
+                    requireContextKeyword = true
+                )
+                if (!extracted.isNullOrEmpty()) {
+                    otpInboxStore.publishOtp(extracted, source = "Clipboard", receivedAtMs = item.timestampMs)
+                    return
+                }
             }
         }
     }
@@ -214,7 +217,7 @@ class OtpAutoFillController(
                 evaluateAndDispatch(
                     code = fresh.code,
                     receivedAtMs = fresh.receivedAtMs,
-                    isFromTrustedOtpChannel = fresh.source != "Clipboard"
+                    isFromLiveIncomingSms = fresh.source in TRUSTED_LIVE_SMS_SOURCES
                 )
             }
         }
@@ -223,19 +226,21 @@ class OtpAutoFillController(
     private fun evaluateAndDispatch(
         code: String,
         receivedAtMs: Long,
-        isFromTrustedOtpChannel: Boolean
+        isFromLiveIncomingSms: Boolean
     ) {
         val now = System.currentTimeMillis()
         val ageMs = (now - receivedAtMs).coerceAtLeast(0L)
         val attemptKey = "$currentFieldKey:$code"
         val notPreviouslyFailed = attemptedFieldFailureKey != attemptKey
 
-        val shouldAutoFill = notPreviouslyFailed && when {
-            isOtpFieldFocused -> true
-            isNumericFieldFocused && isFromTrustedOtpChannel ->
-                ageMs <= NUMERIC_FIELD_LIVE_AUTOFILL_WINDOW_MS
-            else -> false
-        }
+        // Strictly auto-fill ONLY when BOTH:
+        // 1) The focused field is explicitly verified as an OTP input field
+        // 2) The code came from a fresh live incoming SMS / SMS Retriever broadcast (<= 60s)
+        // All other sources (Clipboard, old SMS Inbox, generic Notification) show a suggestion chip only.
+        val shouldAutoFill = notPreviouslyFailed &&
+            isOtpFieldFocused &&
+            isFromLiveIncomingSms &&
+            ageMs <= LIVE_SMS_AUTOFILL_WINDOW_MS
         notifyOnMain(code, shouldAutoFill)
     }
 
@@ -302,7 +307,7 @@ class OtpAutoFillController(
 
             val extracted = OtpDetector.extractOtpCode(
                 message = text,
-                requireContextKeyword = !isOtpFieldFocused
+                requireContextKeyword = true
             )
             if (!extracted.isNullOrEmpty()) {
                 otpInboxStore.publishOtp(extracted, source = "Clipboard")

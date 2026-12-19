@@ -28,15 +28,22 @@ object CaptchaSolver {
     private val CAPTCHA_FIELD_KEYWORDS = listOf(
         "captcha",
         "security code",
-        "verification code",
-        "enter the code",
-        "enter code",
+        "enter security",
+        "enter captcha",
+        "captcha code",
+        "captcha image",
+        "captcha text",
         "enter characters",
+        "type the characters",
         "enter shown",
         "text shown",
         "characters shown",
+        "shown in image",
+        "shown above",
         "type the text",
-        "type the code",
+        "enter the text",
+        "enter above",
+        "verify captcha",
         "human verification",
         "verify you are human",
         "solve",
@@ -45,10 +52,44 @@ object CaptchaSolver {
         "math captcha",
         "security check",
         "image code",
+        "image verification",
+        "refresh captcha",
         "ক্যাপচা",
         "নিরাপত্তা কোড",
         "कैप्चा",
         "सुरक्षा कोड"
+    )
+
+    // Explicit OTP / non-captcha field exclusions so random screen text is NEVER typed into an OTP box
+    private val NON_CAPTCHA_FIELD_EXCLUSIONS = listOf(
+        "otp",
+        "one-time",
+        "one time",
+        "sms code",
+        "2fa",
+        "two-factor",
+        "two factor",
+        "totp",
+        "mfa",
+        "auth code",
+        "login code",
+        "verification code",
+        "email otp",
+        "mobile otp",
+        "aadhaar otp",
+        "enter otp",
+        "ওটিপি",
+        "ओटीपी"
+    )
+
+    private val CAPTCHA_IMAGE_HINT_KEYWORDS = listOf(
+        "captcha",
+        "seccode",
+        "security",
+        "challenge",
+        "verifimg",
+        "imgcode",
+        "capimg"
     )
 
     private val IGNORED_UI_WORDS = setOf(
@@ -58,7 +99,10 @@ object CaptchaSolver {
         "answer", "result", "solve", "login", "signin", "signup", "register", "continue",
         "password", "username", "email", "mobile", "phone", "number", "next", "back", "done",
         "close", "cancel", "search", "help", "change", "new", "invalid", "wrong", "required",
-        "sensitive", "case", "match", "exact", "field", "input", "box", "button", "here"
+        "sensitive", "case", "match", "exact", "field", "input", "box", "button", "here",
+        "aadhaar", "aadhar", "uidai", "npci", "seeding", "status", "bank", "portal", "home",
+        "english", "hindi", "select", "send", "resend", "valid", "expire", "minutes", "seconds",
+        "generate", "loading", "wait", "view", "download", "print", "update", "confirm"
     )
 
     // Matches expressions such as "13 + 19", "13 + 19 = ?", "25 - 7 =", "6 x 8", "24 ÷ 4 = ?"
@@ -82,6 +126,7 @@ object CaptchaSolver {
 
     /**
      * Returns true when the focused input field metadata looks like a captcha entry field.
+     * Explicitly returns `false` for OTP / 2FA fields so captcha text is never misrouted into OTP boxes.
      */
     fun isCaptchaField(
         hintText: String? = null,
@@ -94,7 +139,30 @@ object CaptchaSolver {
             .joinToString(" ")
             .lowercase(Locale.ROOT)
         if (combined.isBlank()) return false
+        val hasExplicitCaptcha = combined.contains("captcha") ||
+            combined.contains("security code") ||
+            combined.contains("math captcha") ||
+            combined.contains("ক্যাপচা") ||
+            combined.contains("कैप्चा")
+        if (!hasExplicitCaptcha && NON_CAPTCHA_FIELD_EXCLUSIONS.any { combined.contains(it) }) {
+            return false
+        }
         return CAPTCHA_FIELD_KEYWORDS.any { combined.contains(it) }
+    }
+
+    /**
+     * Returns true when a node's attributes suggest it is a captcha image (`<img>` / `ImageView`).
+     */
+    fun isLikelyCaptchaImageHint(
+        contentDescription: String? = null,
+        viewIdResourceName: String? = null,
+        text: String? = null
+    ): Boolean {
+        val combined = listOfNotNull(contentDescription, viewIdResourceName, text)
+            .joinToString(" ")
+            .lowercase(Locale.ROOT)
+        if (combined.isBlank()) return false
+        return CAPTCHA_IMAGE_HINT_KEYWORDS.any { combined.contains(it) }
     }
 
     /**
