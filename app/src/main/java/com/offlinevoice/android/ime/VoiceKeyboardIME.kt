@@ -1253,6 +1253,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             .coerceAtLeast(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP + 40)
     }
 
+    private fun computeMaxBottomLiftDp(keyboardHeightDp: Int): Int {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val screenHDp = (resources.displayMetrics.heightPixels / density).toInt()
+        val safeTopReserveDp = 96
+        return (screenHDp - keyboardHeightDp - safeTopReserveDp)
+            .coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
+    }
+
     private fun computeChromeHeightPx(barHeightPx: Int, suggestionHeightPx: Int): Int {
         val topBarActual = topUtilityBar.height.takeIf { it > 0 } ?: (barHeightPx + dp(9))
         val sugActual = if (suggestionBarContainer.visibility == View.VISIBLE) {
@@ -1359,16 +1367,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun persistCustomResizeBounds() {
         val finalSettings = currentSettings
-        val safeW = finalSettings.effectiveWidthFraction
-        val safeLift = finalSettings.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
-        val isCustomPlaced = safeW < 0.995f || safeLift > 0 || finalSettings.floatingOffsetXDp != 0
+        val displayW = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320))
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val safeW = finalSettings.effectiveWidthFraction.coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
+        val maxShiftDp = (((displayW * (1f - safeW)) / 2f) / density).toInt().coerceAtLeast(0)
+        val safeOffsetX = finalSettings.floatingOffsetXDp.coerceIn(-maxShiftDp, maxShiftDp)
+        val safeLift = finalSettings.floatingBottomLiftDp.coerceIn(0, computeMaxBottomLiftDp(finalSettings.keyboardHeightDp))
+        val isCustomPlaced = safeW < 0.995f || safeLift > 0 || safeOffsetX != 0
         BornoVoiceApplication.container(this).keyboardPreferences.updateSettings {
             it.copy(
                 keyboardHeightDp = finalSettings.keyboardHeightDp,
                 customRowHeightDp = finalSettings.customRowHeightDp,
                 customWidthFraction = safeW,
                 floatingWidthFraction = safeW,
-                floatingOffsetXDp = finalSettings.floatingOffsetXDp,
+                floatingOffsetXDp = safeOffsetX,
                 floatingBottomLiftDp = safeLift,
                 oneHandedMode = OneHandedMode.OFF,
                 isFloatingMode = isCustomPlaced
@@ -1392,15 +1404,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         fallback.coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
                     }
                 }
+                val maxSafeLiftDp = computeMaxBottomLiftDp(currentHeightDp)
                 return KeyboardResizeOverlayView.KeyboardGeometrySnapshot(
                     keyboardHeightDp = currentHeightDp,
                     minHeightDp = KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP,
                     maxHeightDp = maxHeightDp,
                     widthFraction = currentSettings.effectiveWidthFraction,
                     offsetXDp = currentSettings.floatingOffsetXDp,
-                    bottomLiftDp = currentSettings.floatingBottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP),
+                    bottomLiftDp = currentSettings.floatingBottomLiftDp.coerceIn(0, maxSafeLiftDp),
                     screenWidthPx = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320)),
-                    maxBottomLiftDp = KeyboardSettings.MAX_BOTTOM_LIFT_DP
+                    maxBottomLiftDp = maxSafeLiftDp
                 )
             }
 
@@ -1413,11 +1426,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 val maxHeightDp = computeMaxKeyboardHeightDp()
                 val clampedHeightDp = keyboardHeightDp.coerceIn(KeyboardSettings.MIN_KEYBOARD_HEIGHT_DP, maxHeightDp)
                 val clampedW = widthFraction.coerceIn(KeyboardSettings.MIN_WIDTH_FRACTION, 1.0f)
-                val clampedX = offsetXDp.coerceIn(-240, 240)
-                val clampedLift = bottomLiftDp.coerceIn(0, KeyboardSettings.MAX_BOTTOM_LIFT_DP)
+                val displayW = resources.displayMetrics.widthPixels.coerceAtLeast(dp(320))
+                val density = resources.displayMetrics.density.coerceAtLeast(1f)
+                val maxShiftDp = (((displayW * (1f - clampedW)) / 2f) / density).toInt().coerceAtLeast(0)
+                val clampedX = offsetXDp.coerceIn(-maxShiftDp, maxShiftDp)
+                val clampedLift = bottomLiftDp.coerceIn(0, computeMaxBottomLiftDp(clampedHeightDp))
                 val isCustomPlaced = clampedW < 0.995f || clampedLift > 0 || clampedX != 0
 
-                val density = resources.displayMetrics.density.coerceAtLeast(1f)
                 val chromeDp = (computeChromeHeightPx(dp(38), dp(36)) / density).toInt()
                 val derivedRowH = ((clampedHeightDp - chromeDp - 12) / keyboardCanvasView.currentRowCount())
                     .coerceIn(KeyboardSettings.MIN_ROW_HEIGHT_DP, KeyboardSettings.MAX_ROW_HEIGHT_DP)
@@ -1446,15 +1461,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 currentSettings = prefs.settings.value
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 applyThemeStyling()
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
             }
 
             override fun onDoneRequested() {
                 isResizeModeActive = false
+                resizeOverlayView.resetOverlayState()
                 persistCustomResizeBounds()
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 applyThemeStyling()
-                keyboardCanvasView.applyState(currentSettings, currentLayer)
+                keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
             }
         }
     }
@@ -3309,9 +3325,11 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     },
                     onOpenResizeMove = {
                         isResizeModeActive = true
+                        resizeOverlayView.resetOverlayState()
                         activePanel = ActivePanel.KEYBOARD
                         renderActiveBodyPanel()
                         applyThemeStyling()
+                        resizeOverlayView.bringToFront()
                     },
                     onToggleNumberRow = {
                         val nextNum = !currentSettings.showNumberRow

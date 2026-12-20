@@ -25,14 +25,14 @@ import kotlin.math.sin
  *
  * Visual Architecture:
  * - Glowing Material-3 accent outer border box with subtle translucent scrim so keys remain visible
- * - 4 thick L-shaped corner brackets extending slightly outside the border corners (proportional width + height)
- * - Top & Bottom centered horizontal pill drag handles:
+ * - 4 thick L-shaped corner brackets extending slightly outside the border corners (width + height)
+ * - Top & Bottom centered horizontal pill drag handles + Left/Right edge resize bands:
  *     * Top edge pill adjusts keyboard height (`180dp .. 55% screen height`)
- *     * Bottom edge pill adjusts bottom floating lift (`0dp .. 220dp`) to slide the keyboard vertically
- * - Center floating action pill bar with 3 crisp icon controls (>= 48dp touch targets):
- *     1. 4-way Move handle (free vertical + horizontal move)
- *     2. Reset (Refresh icon — restores default full width, 50dp row height, 82dp bottom lift)
- *     3. Done (Checkmark icon — persists custom bounds and exits resize mode)
+ *     * Bottom edge pill adjusts bottom floating lift (`0dp .. safe screen height`)
+ * - Always-visible centered 3-button control bar (Left -> Center -> Right, each >= 48dp touch target):
+ *     1. Reset  (Refresh icon + "Reset" label — immediately restores defaults & clears saved offsets)
+ *     2. Move   (4-way icon + "Move" label — drag handle AND tap-to-toggle free reposition mode)
+ *     3. Done   (Checkmark icon + "Done" label — saves customized size/position permanently & exits)
  * - Strict single-pointer tracking (`activePointerId`) preventing multi-finger jitter
  */
 class KeyboardResizeOverlayView(
@@ -89,19 +89,27 @@ class KeyboardResizeOverlayView(
     private var accentColor: Int = 0xFF4C8DF6.toInt()
     private var isAtFullWidth: Boolean = true
     private var isDockedAtBottom: Boolean = false
+    private var isMoveModeActive: Boolean = false
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var activeDrag: DragTarget = DragTarget.NONE
+    private var pressedMoveButton: Boolean = false
     private var hasDragged: Boolean = false
     private var startRawX = 0f
     private var startRawY = 0f
     private var startSnapshot: KeyboardGeometrySnapshot? = null
     private var liveBadgeText: String? = null
+    private var statusBadgeText: String? = null
+
+    private val clearStatusBadgeRunnable = Runnable {
+        statusBadgeText = null
+        invalidate()
+    }
 
     // Computed layout rects (in this View's local coordinates)
     private val frameRect = RectF()
     private val pillRect = RectF()
-    private val moveBtnRect = RectF()
     private val resetBtnRect = RectF()
+    private val moveBtnRect = RectF()
     private val doneBtnRect = RectF()
     private val topPillRect = RectF()
     private val bottomPillRect = RectF()
@@ -135,9 +143,12 @@ class KeyboardResizeOverlayView(
     }
     private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val pillShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0x6A000000
+        color = 0x7A000000
     }
     private val buttonFillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val buttonStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+    }
     private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
@@ -162,6 +173,27 @@ class KeyboardResizeOverlayView(
             Color.rgb(r, g, b)
         }
         invalidate()
+    }
+
+    /**
+     * Resets transient drag/toggle state whenever Resize mode is freshly opened or closed.
+     */
+    fun resetOverlayState() {
+        removeCallbacks(clearStatusBadgeRunnable)
+        isMoveModeActive = false
+        pressedMoveButton = false
+        statusBadgeText = null
+        liveBadgeText = null
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+        activeDrag = DragTarget.NONE
+        hasDragged = false
+        startSnapshot = null
+        invalidate()
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(clearStatusBadgeRunnable)
+        super.onDetachedFromWindow()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -200,7 +232,7 @@ class KeyboardResizeOverlayView(
         val cornerRadius = dp(14f)
 
         // 1. Subtle semi-transparent scrim inside the keyboard bounds so keys stay visible
-        scrimPaint.color = 0x540B1320
+        scrimPaint.color = 0x5E0B1320
         canvas.drawRoundRect(frameRect, cornerRadius, cornerRadius, scrimPaint)
 
         tintPaint.color = Color.argb(
@@ -256,15 +288,21 @@ class KeyboardResizeOverlayView(
             isActive = activeDrag == DragTarget.EDGE_BOTTOM
         )
 
-        // 5. Center floating action pill bar: [4-way Move]  [Reset ↻]  [Done ✓]
-        drawCenterActionPill(canvas)
+        // 5. Always-visible centered 3-button control bar: [Reset]  [Move]  [Done]
+        drawCenterControlBar(canvas)
 
-        // 6. Compact live geometry readout above the pill during active drag
-        val badge = liveBadgeText
-        if (!badge.isNullOrEmpty() && activeDrag != DragTarget.NONE &&
-            activeDrag != DragTarget.BUTTON_RESET && activeDrag != DragTarget.BUTTON_DONE
-        ) {
-            drawLiveBadge(canvas, badge)
+        // 6. Compact status/geometry badge above the control bar
+        val activeBadge = when {
+            !liveBadgeText.isNullOrEmpty() &&
+                activeDrag != DragTarget.NONE &&
+                activeDrag != DragTarget.BUTTON_RESET &&
+                activeDrag != DragTarget.BUTTON_DONE -> liveBadgeText
+            !statusBadgeText.isNullOrEmpty() -> statusBadgeText
+            isMoveModeActive -> "Move ON · Drag to reposition"
+            else -> null
+        }
+        if (!activeBadge.isNullOrEmpty()) {
+            drawLiveBadge(canvas, activeBadge)
         }
     }
 
@@ -359,81 +397,121 @@ class KeyboardResizeOverlayView(
         canvas.drawRoundRect(outRect, rad, rad, handleStrokePaint)
     }
 
-    private fun drawCenterActionPill(canvas: Canvas) {
-        val btnSize = dp(48f)
+    /**
+     * Always-visible labeled 3-button toolbar:
+     *   Left:   Reset (Refresh icon + "Reset")
+     *   Center: Move  (4-way Move icon + "Move")
+     *   Right:  Done  (Checkmark icon + "Done")
+     */
+    private fun drawCenterControlBar(canvas: Canvas) {
         val gap = dp(8f)
-        val pad = dp(6f)
-        val desiredPillW = btnSize * 3f + gap * 2f + pad * 2f
-        val maxPillW = (frameRect.width() - dp(24f)).coerceAtLeast(dp(160f))
-        val pillW = minOf(desiredPillW, maxPillW)
-        val pillH = dp(60f)
+        val pad = dp(8f)
+        val maxBarW = (frameRect.width() - dp(20f)).coerceAtLeast(dp(196f))
+        val barW = minOf(dp(276f), maxBarW)
+        val barH = dp(66f).coerceAtMost((frameRect.height() - dp(32f)).coerceAtLeast(dp(56f)))
         val cx = frameRect.centerX()
         val cy = frameRect.centerY()
 
-        pillRect.set(cx - pillW / 2f, cy - pillH / 2f, cx + pillW / 2f, cy + pillH / 2f)
-        val pillRadius = pillH / 2f
+        pillRect.set(cx - barW / 2f, cy - barH / 2f, cx + barW / 2f, cy + barH / 2f)
+        val barRadius = dp(18f)
 
-        // Frosted dark pill shadow + surface + glowing accent rim
+        // Frosted dark toolbar shadow + surface + glowing accent rim
         canvas.drawRoundRect(
             pillRect.left,
-            pillRect.top + dp(3.5f),
+            pillRect.top + dp(4f),
             pillRect.right,
-            pillRect.bottom + dp(3.5f),
-            pillRadius,
-            pillRadius,
+            pillRect.bottom + dp(4f),
+            barRadius,
+            barRadius,
             pillShadowPaint
         )
-        pillBgPaint.color = 0xF4141D2A.toInt()
-        canvas.drawRoundRect(pillRect, pillRadius, pillRadius, pillBgPaint)
+        pillBgPaint.color = 0xF5141D2A.toInt()
+        canvas.drawRoundRect(pillRect, barRadius, barRadius, pillBgPaint)
 
-        borderPaint.color = Color.argb(195, Color.red(accentColor), Color.green(accentColor), Color.blue(accentColor))
-        borderPaint.strokeWidth = dp(1.5f)
-        canvas.drawRoundRect(pillRect, pillRadius, pillRadius, borderPaint)
+        borderPaint.color = Color.argb(
+            215,
+            Color.red(accentColor),
+            Color.green(accentColor),
+            Color.blue(accentColor)
+        )
+        borderPaint.strokeWidth = dp(1.6f)
+        canvas.drawRoundRect(pillRect, barRadius, barRadius, borderPaint)
 
-        // 3 equal icon button slots: [1: 4-way Move]  [2: Reset ↻]  [3: Done ✓]
-        val innerBtn = minOf(btnSize, (pillW - pad * 2f - gap * 2f) / 3f, pillH - pad * 2f)
-        val totalSpan = innerBtn * 3f + gap * 2f
+        // Three equal button slots: [Left: Reset]  [Center: Move]  [Right: Done]
+        val innerH = (barH - pad * 2f).coerceAtLeast(dp(44f))
+        val innerW = ((barW - pad * 2f - gap * 2f) / 3f).coerceAtLeast(dp(52f))
+        val totalSpan = innerW * 3f + gap * 2f
         val startX = cx - totalSpan / 2f
+        val topY = cy - innerH / 2f
+        val bottomY = cy + innerH / 2f
+        val btnRadius = dp(12f)
 
-        moveBtnRect.set(startX, cy - innerBtn / 2f, startX + innerBtn, cy + innerBtn / 2f)
-        resetBtnRect.set(
-            moveBtnRect.right + gap,
-            cy - innerBtn / 2f,
-            moveBtnRect.right + gap + innerBtn,
-            cy + innerBtn / 2f
-        )
-        doneBtnRect.set(
-            resetBtnRect.right + gap,
-            cy - innerBtn / 2f,
-            resetBtnRect.right + gap + innerBtn,
-            cy + innerBtn / 2f
-        )
+        resetBtnRect.set(startX, topY, startX + innerW, bottomY)
+        moveBtnRect.set(resetBtnRect.right + gap, topY, resetBtnRect.right + gap + innerW, bottomY)
+        doneBtnRect.set(moveBtnRect.right + gap, topY, moveBtnRect.right + gap + innerW, bottomY)
 
-        // 1. Drag-to-Move Handle (4-way Move icon)
-        val isMoving = activeDrag == DragTarget.MOVE
-        buttonFillPaint.color = if (isMoving) accentColor else 0xFF233146.toInt()
-        canvas.drawCircle(moveBtnRect.centerX(), moveBtnRect.centerY(), innerBtn / 2f, buttonFillPaint)
-        drawFourWayMoveIcon(
-            canvas = canvas,
-            cx = moveBtnRect.centerX(),
-            cy = moveBtnRect.centerY(),
-            span = innerBtn * 0.27f,
-            color = if (isMoving && Color.luminance(accentColor) > 0.6f) 0xFF0A0F14.toInt() else Color.WHITE
-        )
-
-        // 2. Reset Button (Refresh icon)
+        // 1. Left: Reset Button
         val isResetPressed = activeDrag == DragTarget.BUTTON_RESET
-        buttonFillPaint.color = if (isResetPressed) 0xFF334763.toInt() else 0xFF233146.toInt()
-        canvas.drawCircle(resetBtnRect.centerX(), resetBtnRect.centerY(), innerBtn / 2f, buttonFillPaint)
+        buttonFillPaint.color = if (isResetPressed) 0xFF395070.toInt() else 0xFF233146.toInt()
+        canvas.drawRoundRect(resetBtnRect, btnRadius, btnRadius, buttonFillPaint)
+        buttonStrokePaint.color = 0x44FFFFFF
+        buttonStrokePaint.strokeWidth = dp(1f)
+        canvas.drawRoundRect(resetBtnRect, btnRadius, btnRadius, buttonStrokePaint)
+
         drawRefreshIcon(
             canvas = canvas,
             cx = resetBtnRect.centerX(),
-            cy = resetBtnRect.centerY(),
-            radius = innerBtn * 0.22f,
+            cy = resetBtnRect.top + innerH * 0.36f,
+            radius = minOf(dp(8.5f), innerH * 0.18f),
+            color = Color.WHITE
+        )
+        drawControlButtonLabel(
+            canvas = canvas,
+            label = "Reset",
+            cx = resetBtnRect.centerX(),
+            cy = resetBtnRect.top + innerH * 0.75f,
             color = Color.WHITE
         )
 
-        // 3. Done Button (Checkmark icon)
+        // 2. Center: Move Button (drag handle + tap toggle)
+        val isMoveHighlighted = activeDrag == DragTarget.MOVE || isMoveModeActive
+        val moveBg = when {
+            activeDrag == DragTarget.MOVE -> accentColor
+            isMoveModeActive -> Color.argb(
+                225,
+                Color.red(accentColor),
+                Color.green(accentColor),
+                Color.blue(accentColor)
+            )
+            else -> 0xFF233146.toInt()
+        }
+        val moveFg = if (isMoveHighlighted && Color.luminance(accentColor) > 0.6f) {
+            0xFF0A0F14.toInt()
+        } else {
+            Color.WHITE
+        }
+        buttonFillPaint.color = moveBg
+        canvas.drawRoundRect(moveBtnRect, btnRadius, btnRadius, buttonFillPaint)
+        buttonStrokePaint.color = if (isMoveHighlighted) Color.WHITE else 0x44FFFFFF
+        buttonStrokePaint.strokeWidth = dp(if (isMoveHighlighted) 1.5f else 1f)
+        canvas.drawRoundRect(moveBtnRect, btnRadius, btnRadius, buttonStrokePaint)
+
+        drawFourWayMoveIcon(
+            canvas = canvas,
+            cx = moveBtnRect.centerX(),
+            cy = moveBtnRect.top + innerH * 0.36f,
+            span = minOf(dp(9.5f), innerH * 0.20f),
+            color = moveFg
+        )
+        drawControlButtonLabel(
+            canvas = canvas,
+            label = "Move",
+            cx = moveBtnRect.centerX(),
+            cy = moveBtnRect.top + innerH * 0.75f,
+            color = moveFg
+        )
+
+        // 3. Right: Done Button (primary save & exit action)
         val isDonePressed = activeDrag == DragTarget.BUTTON_DONE
         buttonFillPaint.color = if (isDonePressed) {
             Color.argb(
@@ -445,20 +523,36 @@ class KeyboardResizeOverlayView(
         } else {
             accentColor
         }
-        canvas.drawCircle(doneBtnRect.centerX(), doneBtnRect.centerY(), innerBtn / 2f, buttonFillPaint)
+        val doneFg = if (Color.luminance(accentColor) > 0.6f) 0xFF0A0F14.toInt() else Color.WHITE
+        canvas.drawRoundRect(doneBtnRect, btnRadius, btnRadius, buttonFillPaint)
+
         drawCheckmarkIcon(
             canvas = canvas,
             cx = doneBtnRect.centerX(),
-            cy = doneBtnRect.centerY(),
-            size = innerBtn * 0.24f,
-            color = if (Color.luminance(accentColor) > 0.6f) 0xFF0A0F14.toInt() else Color.WHITE
+            cy = doneBtnRect.top + innerH * 0.36f,
+            size = minOf(dp(8.5f), innerH * 0.18f),
+            color = doneFg
         )
+        drawControlButtonLabel(
+            canvas = canvas,
+            label = "Done",
+            cx = doneBtnRect.centerX(),
+            cy = doneBtnRect.top + innerH * 0.75f,
+            color = doneFg
+        )
+    }
+
+    private fun drawControlButtonLabel(canvas: Canvas, label: String, cx: Float, cy: Float, color: Int) {
+        textPaint.color = color
+        textPaint.textSize = sp(11.5f)
+        val baseY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText(label, cx, baseY, textPaint)
     }
 
     private fun drawFourWayMoveIcon(canvas: Canvas, cx: Float, cy: Float, span: Float, color: Int) {
         val head = span * 0.40f
         iconStrokePaint.color = color
-        iconStrokePaint.strokeWidth = dp(2.1f)
+        iconStrokePaint.strokeWidth = dp(2.0f)
 
         canvas.drawLine(cx - span, cy, cx + span, cy, iconStrokePaint)
         canvas.drawLine(cx, cy - span, cx, cy + span, iconStrokePaint)
@@ -485,7 +579,7 @@ class KeyboardResizeOverlayView(
 
     private fun drawRefreshIcon(canvas: Canvas, cx: Float, cy: Float, radius: Float, color: Int) {
         iconStrokePaint.color = color
-        iconStrokePaint.strokeWidth = dp(2.2f)
+        iconStrokePaint.strokeWidth = dp(2.0f)
         workArcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
         // 280° circular arc ending near top-right
         canvas.drawArc(workArcRect, 35f, 285f, false, iconStrokePaint)
@@ -505,7 +599,7 @@ class KeyboardResizeOverlayView(
 
     private fun drawCheckmarkIcon(canvas: Canvas, cx: Float, cy: Float, size: Float, color: Int) {
         iconStrokePaint.color = color
-        iconStrokePaint.strokeWidth = dp(2.6f)
+        iconStrokePaint.strokeWidth = dp(2.4f)
         workPath.reset()
         workPath.moveTo(cx - size * 0.92f, cy + size * 0.05f)
         workPath.lineTo(cx - size * 0.22f, cy + size * 0.72f)
@@ -516,7 +610,7 @@ class KeyboardResizeOverlayView(
     private fun drawLiveBadge(canvas: Canvas, label: String) {
         textPaint.textSize = sp(11.5f)
         val textW = textPaint.measureText(label)
-        val badgeW = textW + dp(20f)
+        val badgeW = textW + dp(22f)
         val badgeH = dp(26f)
         val cx = frameRect.centerX()
         val bottom = (pillRect.top - dp(10f)).coerceAtLeast(frameRect.top + badgeH + dp(12f))
@@ -529,6 +623,13 @@ class KeyboardResizeOverlayView(
         canvas.drawText(label, rect.centerX(), baseY, textPaint)
     }
 
+    private fun showTemporaryStatusBadge(message: String) {
+        removeCallbacks(clearStatusBadgeRunnable)
+        statusBadgeText = message
+        invalidate()
+        postDelayed(clearStatusBadgeRunnable, 1300L)
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -539,7 +640,10 @@ class KeyboardResizeOverlayView(
                 startRawX = getPointerRawX(event, 0)
                 startRawY = getPointerRawY(event, 0)
                 startSnapshot = listener.currentGeometry()
-                activeDrag = hitTest(event.getX(0), event.getY(0))
+                val touchX = event.getX(0)
+                val touchY = event.getY(0)
+                pressedMoveButton = isInsideExpanded(moveBtnRect, touchX, touchY, dp(4f))
+                activeDrag = hitTest(touchX, touchY)
 
                 if (activeDrag != DragTarget.NONE &&
                     activeDrag != DragTarget.BUTTON_RESET &&
@@ -571,7 +675,7 @@ class KeyboardResizeOverlayView(
                 val dxDp = dxPx / density
                 val dyDp = dyPx / density
 
-                if (abs(dxPx) > dp(2f) || abs(dyPx) > dp(2f)) {
+                if (abs(dxPx) > dp(4f) || abs(dyPx) > dp(4f)) {
                     hasDragged = true
                 }
 
@@ -661,17 +765,35 @@ class KeyboardResizeOverlayView(
     private fun finishInteraction(upX: Float, upY: Float) {
         val target = activeDrag
         val dragged = hasDragged
+        val tappedMoveBtn = pressedMoveButton && !dragged && isInsideExpanded(moveBtnRect, upX, upY, dp(6f))
         resetInteractionState()
 
         when (target) {
             DragTarget.BUTTON_RESET -> {
                 if (isInsideExpanded(resetBtnRect, upX, upY, dp(6f))) {
+                    isMoveModeActive = false
+                    showTemporaryStatusBadge("Reset to default")
                     listener.onResetRequested()
                 }
             }
             DragTarget.BUTTON_DONE -> {
                 if (isInsideExpanded(doneBtnRect, upX, upY, dp(6f))) {
+                    isMoveModeActive = false
+                    removeCallbacks(clearStatusBadgeRunnable)
+                    statusBadgeText = null
                     listener.onDoneRequested()
+                }
+            }
+            DragTarget.MOVE -> {
+                if (tappedMoveBtn) {
+                    isMoveModeActive = !isMoveModeActive
+                    if (!isMoveModeActive) {
+                        removeCallbacks(clearStatusBadgeRunnable)
+                        statusBadgeText = null
+                    }
+                    invalidate()
+                } else if (dragged && isDragGesture(target)) {
+                    listener.onDragEnded()
                 }
             }
             else -> {
@@ -685,6 +807,7 @@ class KeyboardResizeOverlayView(
     private fun resetInteractionState() {
         activePointerId = MotionEvent.INVALID_POINTER_ID
         activeDrag = DragTarget.NONE
+        pressedMoveButton = false
         hasDragged = false
         startSnapshot = null
         liveBadgeText = null
@@ -759,21 +882,21 @@ class KeyboardResizeOverlayView(
     }
 
     private fun hitTest(x: Float, y: Float): DragTarget {
-        // 1. Center floating action controls (each >= 48dp touch target)
+        // 1. Always-visible 3-button control bar: [Reset]  [Move]  [Done]
         val btnSlop = dp(4f)
         if (isInsideExpanded(resetBtnRect, x, y, btnSlop)) return DragTarget.BUTTON_RESET
         if (isInsideExpanded(doneBtnRect, x, y, btnSlop)) return DragTarget.BUTTON_DONE
         if (isInsideExpanded(moveBtnRect, x, y, btnSlop)) return DragTarget.MOVE
 
-        // 2. Four Corner L-Brackets (>= 48dp touch diameter: radius = 32dp => 64dp target!)
+        // 2. Four Corner L-Brackets (>= 48dp touch diameter: radius = 32dp => 64dp target)
         val cornerHitR = dp(32f)
         if (hypot(x - frameRect.left, y - frameRect.top) <= cornerHitR) return DragTarget.CORNER_TOP_LEFT
         if (hypot(x - frameRect.right, y - frameRect.top) <= cornerHitR) return DragTarget.CORNER_TOP_RIGHT
         if (hypot(x - frameRect.left, y - frameRect.bottom) <= cornerHitR) return DragTarget.CORNER_BOTTOM_LEFT
         if (hypot(x - frameRect.right, y - frameRect.bottom) <= cornerHitR) return DragTarget.CORNER_BOTTOM_RIGHT
 
-        // 3. Top & Bottom centered edge pills (>= 48dp vertical touch target, >= 96dp horizontal)
-        val pillHalfH = dp(26f) // 52dp vertical touch zone (>= 48dp)
+        // 3. Top & Bottom centered edge pills (>= 48dp vertical touch target)
+        val pillHalfH = dp(26f)
         val pillHalfW = dp(52f)
         if (abs(x - frameRect.centerX()) <= pillHalfW && abs(y - frameRect.top) <= pillHalfH) {
             return DragTarget.EDGE_TOP
