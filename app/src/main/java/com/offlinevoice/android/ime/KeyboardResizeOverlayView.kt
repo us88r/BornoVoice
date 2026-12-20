@@ -161,6 +161,28 @@ class KeyboardResizeOverlayView(
     private val workPath = Path()
     private val workArcRect = RectF()
 
+    init {
+        setWillNotDraw(false)
+        outlineProvider = null
+        isClickable = true
+        isFocusable = true
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == VISIBLE) {
+            requestLayout()
+            invalidate()
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (w > 0 && h > 0) {
+            invalidate()
+        }
+    }
+
     fun setAccentColor(color: Int) {
         // Keep a luminous Material-3 accent tone even on monochrome themes
         val lum = Color.luminance(color)

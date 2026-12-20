@@ -570,6 +570,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         // covering the entire keyboard (top toolbar, suggestion strip, and all key rows)
         resizeOverlayView = KeyboardResizeOverlayView(this, createResizeOverlayListener()).apply {
             visibility = View.GONE
+            elevation = dp(24).toFloat()
+            outlineProvider = null
             contentDescription = "Resize and move keyboard overlay"
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -1168,7 +1170,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             isFullWidth = currentSettings.effectiveWidthFraction >= 0.995f,
             isDockedBottom = currentSettings.floatingBottomLiftDp <= 0
         )
-        resizeOverlayView.visibility = if (isResizeModeActive) View.VISIBLE else View.GONE
+        val targetOverlayVisibility = if (isResizeModeActive) View.VISIBLE else View.GONE
+        if (resizeOverlayView.visibility != targetOverlayVisibility) {
+            resizeOverlayView.visibility = targetOverlayVisibility
+        }
+        if (isResizeModeActive) {
+            resizeOverlayView.elevation = dp(24).toFloat()
+            resizeOverlayView.bringToFront()
+            keyboardFrameWrapper.requestLayout()
+            resizeOverlayView.invalidate()
+        }
 
         inlineVoiceBar.background = rounded(
             currentTheme.keyBg.toInt(),
@@ -1291,7 +1302,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 radiusDp = 14f,
                 stroke = if (isResizeModeActive) null else currentTheme.keyBorder.toInt()
             )
-            keyboardCardContainer.elevation = if (isCustomPlaced) dp(8).toFloat() else 0f
+            keyboardCardContainer.elevation = if (isCustomPlaced && !isResizeModeActive) dp(8).toFloat() else 0f
         } else {
             keyboardCardContainer.background = null
             keyboardCardContainer.elevation = 0f
@@ -1462,6 +1473,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 applyThemeStyling()
                 keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
+                if (isResizeModeActive) {
+                    resizeOverlayView.bringToFront()
+                    resizeOverlayView.invalidate()
+                }
             }
 
             override fun onDoneRequested() {
@@ -3330,6 +3345,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         renderActiveBodyPanel()
                         applyThemeStyling()
                         resizeOverlayView.bringToFront()
+                        resizeOverlayView.invalidate()
                     },
                     onToggleNumberRow = {
                         val nextNum = !currentSettings.showNumberRow
