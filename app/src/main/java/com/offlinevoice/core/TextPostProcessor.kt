@@ -25,7 +25,8 @@ object TextPostProcessor {
     fun format(
         rawText: String,
         mode: VoiceMode,
-        autoPunctuation: Boolean
+        autoPunctuation: Boolean,
+        overrideLocaleTag: String? = null
     ): String {
         var text = rawText
             .replace(specialTokenRegex, " ")
@@ -40,6 +41,23 @@ object TextPostProcessor {
 
         if (!autoPunctuation) {
             return text
+        }
+
+        val explicitLang = overrideLocaleTag
+            ?.trim()
+            ?.lowercase()
+            ?.substringBefore('-')
+            ?.substringBefore('_')
+            .orEmpty()
+        if (explicitLang.isNotEmpty()) {
+            return when (explicitLang) {
+                "bn" -> formatBangla(text)
+                "en" -> formatEnglish(text)
+                else -> text
+                    .replace(spaceBeforePunctRegex, "$1")
+                    .replace(multiSpaceRegex, " ")
+                    .trim()
+            }
         }
 
         return when (mode) {

@@ -1,5 +1,7 @@
 package com.offlinevoice.core.keyboard
 
+import com.offlinevoice.core.VoiceMode
+
 enum class OutputScriptStyle(val id: String, val label: String) {
     NATIVE("NATIVE", "Native Script"),
     ROMANIZED("ROMANIZED", "Phonetic / English");
@@ -20,6 +22,12 @@ data class TranslationLangOption(
     val nativeSample: String,
     val romanizedSample: String,
     val hasNonLatinScript: Boolean,
+)
+
+data class SpeechSourceConfig(
+    val voiceMode: VoiceMode,
+    val overrideLocaleTag: String?,
+    val sourceOption: TranslationLangOption,
 )
 
 object TranslationLanguageCatalog {
@@ -297,6 +305,32 @@ object TranslationLanguageCatalog {
         return when (style) {
             OutputScriptStyle.NATIVE -> if (lang.code == AUTO_CODE) "Native" else lang.nativeName
             OutputScriptStyle.ROMANIZED -> lang.romanizedLabel
+        }
+    }
+
+    fun resolveSpeechSource(sourceCode: String?): SpeechSourceConfig {
+        val opt = byCode(sourceCode)
+        return when (opt.code) {
+            AUTO_CODE -> SpeechSourceConfig(
+                voiceMode = VoiceMode.AUTO_DETECT,
+                overrideLocaleTag = null,
+                sourceOption = opt,
+            )
+            "bn" -> SpeechSourceConfig(
+                voiceMode = VoiceMode.BANGLA_TRANSCRIBE,
+                overrideLocaleTag = opt.speechLocaleTag.ifBlank { "bn-BD" },
+                sourceOption = opt,
+            )
+            "en" -> SpeechSourceConfig(
+                voiceMode = VoiceMode.ENGLISH_TRANSLATE,
+                overrideLocaleTag = opt.speechLocaleTag.ifBlank { "en-US" },
+                sourceOption = opt,
+            )
+            else -> SpeechSourceConfig(
+                voiceMode = VoiceMode.AUTO_DETECT,
+                overrideLocaleTag = opt.speechLocaleTag.takeIf { it.isNotBlank() },
+                sourceOption = opt,
+            )
         }
     }
 }

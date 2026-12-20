@@ -133,9 +133,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private val translateInputBuffer = StringBuilder()
     private val translatePhoneticToken = StringBuilder()
     private var translateLastOutput: String = ""
+    private var translateLastSourceForOutput: String = ""
     private var translateHasComposing: Boolean = false
     private var translateStatusMessage: String? = null
     private var translateDebounceJob: Job? = null
+    private var isTranslateVoiceListening: Boolean = false
+    private var translateVoicePartial: String = ""
+    private var wasTranslateMicUiListening: Boolean = false
     private var voiceTranslationStatus: String? = null
     private var sequentialFillJob: Job? = null
     @Volatile
@@ -503,6 +507,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 val prefs = BornoVoiceApplication.container(this).keyboardPreferences
                 prefs.swapTranslateLanguages()
                 currentSettings = prefs.settings.value
+                if (isTranslateVoiceListening) {
+                    startTranslateVoiceListening()
+                }
                 applyThemeStyling()
                 scheduleLiveTranslation()
             },
@@ -513,6 +520,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             onPickScriptStyle = {
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 togglePanel(ActivePanel.TRANSLATE_SCRIPT_POPUP)
+            },
+            onToggleMic = {
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                toggleTranslateVoiceInput()
             },
             onClearBuffer = {
                 feedbackHelper.triggerKeyFeedback(currentSettings, isDelete = true)
@@ -766,10 +777,17 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         activeDetectedOtp = null
         activeVoiceHasComposing = false
         voiceTranslationStatus = null
+        if (isTranslateVoiceListening) {
+            sessionController.cancel()
+        }
+        isTranslateVoiceListening = false
+        translateVoicePartial = ""
+        wasTranslateMicUiListening = false
         translateDebounceJob?.cancel()
         translateInputBuffer.clear()
         translatePhoneticToken.clear()
         translateLastOutput = ""
+        translateLastSourceForOutput = ""
         translateHasComposing = false
         translateStatusMessage = null
         isTranslateModeActive = false
@@ -1231,8 +1249,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         voiceSelectLangBtn.setTextColor(if (isVoiceLangActive) contrastText(activeBg) else 0xFFFFFFFF.toInt())
 
         if (::translateBarHolder.isInitialized) {
-            val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
-            translateBarHolder.root.visibility = if (isTranslateModeActive && !voiceBusy) View.VISIBLE else View.GONE
+            val standardVoiceBusy = !isTranslateVoiceListening &&
+                sessionController.state.value !is VoiceSessionState.Idle
+            translateBarHolder.root.visibility =
+                if (isTranslateModeActive && !standardVoiceBusy) View.VISIBLE else View.GONE
             if (isTranslateModeActive) {
                 KeyboardTranslateViews.styleTranslateBar(
                     context = this,
@@ -1242,7 +1262,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     targetCode = currentSettings.translateTargetLangCode,
                     scriptStyle = currentSettings.translateOutputScriptStyle,
                     inputBuffer = currentTranslateDisplayBuffer(),
-                    statusMessage = translateStatusMessage
+                    statusMessage = translateStatusMessage,
+                    isVoiceListening = isTranslateVoiceListening &&
+                        sessionController.state.value is VoiceSessionState.Listening,
                 )
             }
         }
@@ -2797,6 +2819,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun onVoiceButtonTapped(mode: VoiceMode) {
         commitComposingIfNeeded()
 
+        if (isTranslateVoiceListening) {
+            flushTranslateVoicePartialToBuffer()
+            isTranslateVoiceListening = false
+            wasTranslateMicUiListening = false
+            sessionController.cancel()
+        }
+
         if (!sessionController.hasRecordPermission()) {
             showInlineVoiceError("Mic permission needed · Tap ⚙️")
             return
@@ -2950,15 +2979,43 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun updateVoiceBarUi(state: VoiceSessionState) {
         when (state) {
             is VoiceSessionState.Idle -> {
+                val hadTranslateVoice = isTranslateVoiceListening || wasTranslateMicUiListening
+                isTranslateVoiceListening = false
+                wasTranslateMicUiListening = false
                 inlineVoiceBar.visibility = View.GONE
                 utilityIconsScroll.visibility = View.VISIBLE
                 if (::translateBarHolder.isInitialized) {
                     translateBarHolder.root.visibility = if (isTranslateModeActive) View.VISIBLE else View.GONE
                 }
+                if (hadTranslateVoice) {
+                    refreshTranslateBarUi()
+                }
                 refreshSuggestionsUI()
             }
 
             is VoiceSessionState.Listening -> {
+                if (isTranslateVoiceListening && isTranslateModeActive) {
+                    inlineVoiceBar.visibility = View.GONE
+                    utilityIconsScroll.visibility = View.VISIBLE
+                    if (::translateBarHolder.isInitialized) {
+                        translateBarHolder.root.visibility = View.VISIBLE
+                        if (!wasTranslateMicUiListening) {
+                            wasTranslateMicUiListening = true
+                            refreshTranslateBarUi()
+                        } else if (translateStatusMessage.isNullOrBlank()) {
+                            val srcOpt = TranslationLanguageCatalog.byCode(currentSettings.translateSourceLangCode)
+                            translateBarHolder.statusText.visibility = View.VISIBLE
+                            translateBarHolder.statusText.text = String.format(
+                                "● Listening (%s) %.1fs · Tap ■ to stop",
+                                srcOpt.shortCode,
+                                state.elapsedMs / 1000.0
+                            )
+                        }
+                    }
+                    return
+                }
+
+                wasTranslateMicUiListening = false
                 utilityIconsScroll.visibility = View.GONE
                 isSuggestionGridExpanded = false
                 suggestionBarContainer.visibility = View.GONE
@@ -2994,6 +3051,17 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             is VoiceSessionState.Processing -> {
+                if (isTranslateVoiceListening && isTranslateModeActive) {
+                    inlineVoiceBar.visibility = View.GONE
+                    utilityIconsScroll.visibility = View.VISIBLE
+                    if (::translateBarHolder.isInitialized) {
+                        translateBarHolder.root.visibility = View.VISIBLE
+                        translateBarHolder.statusText.visibility = View.VISIBLE
+                        translateBarHolder.statusText.text = "Translating speech…"
+                    }
+                    return
+                }
+
                 utilityIconsScroll.visibility = View.GONE
                 isSuggestionGridExpanded = false
                 suggestionBarContainer.visibility = View.GONE
@@ -3017,6 +3085,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             }
 
             is VoiceSessionState.Error -> {
+                if (isTranslateVoiceListening) {
+                    isTranslateVoiceListening = false
+                    translateVoicePartial = ""
+                    wasTranslateMicUiListening = false
+                    if (isTranslateModeActive) {
+                        inlineVoiceBar.visibility = View.GONE
+                        utilityIconsScroll.visibility = View.VISIBLE
+                        translateStatusMessage = state.message
+                        refreshTranslateBarUi()
+                        return
+                    }
+                }
                 showInlineVoiceError(state.message)
             }
         }
@@ -3034,14 +3114,120 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             isTranslateModeActive = true
             isResizeModeActive = false
             activePanel = ActivePanel.KEYBOARD
+            isTranslateVoiceListening = false
+            translateVoicePartial = ""
+            wasTranslateMicUiListening = false
             translateInputBuffer.clear()
             translatePhoneticToken.clear()
             translateLastOutput = ""
+            translateLastSourceForOutput = ""
             translateHasComposing = false
-            translateStatusMessage = "Offline ML Kit · Type to translate live"
+            translateStatusMessage = "Offline ML Kit · Type or tap mic to translate"
             applyThemeStyling()
             renderActiveBodyPanel()
             refreshSuggestionsUI()
+        }
+    }
+
+    private fun toggleTranslateVoiceInput() {
+        if (!isTranslateModeActive) return
+        if (!sessionController.hasRecordPermission()) {
+            translateStatusMessage = "Mic permission needed · Tap ⚙️"
+            refreshTranslateBarUi()
+            return
+        }
+
+        if (isTranslateVoiceListening && sessionController.state.value is VoiceSessionState.Listening) {
+            sessionController.stopListening()
+        } else {
+            if (sessionController.state.value !is VoiceSessionState.Idle) {
+                sessionController.cancel()
+            }
+            sessionController.clearError()
+            startTranslateVoiceListening()
+        }
+    }
+
+    private fun startTranslateVoiceListening() {
+        val container = BornoVoiceApplication.container(this)
+        val speechConfig = TranslationLanguageCatalog.resolveSpeechSource(currentSettings.translateSourceLangCode)
+
+        if (sessionController.state.value !is VoiceSessionState.Idle) {
+            sessionController.cancel()
+        }
+        flushTranslateVoicePartialToBuffer()
+        translateVoicePartial = ""
+        translateStatusMessage = null
+        isTranslateVoiceListening = true
+        wasTranslateMicUiListening = true
+        refreshTranslateBarUi()
+
+        val started = sessionController.startContinuousListening(
+            mode = speechConfig.voiceMode,
+            settingsProvider = { container.settingsRepository.currentSettings() },
+            overrideLocaleTag = speechConfig.overrideLocaleTag,
+            onPartialResult = { partial ->
+                if (!isTranslateModeActive || !isTranslateVoiceListening) return@startContinuousListening
+                translateVoicePartial = partial.trim()
+                refreshTranslateBarUi()
+                if (translateVoicePartial.isNotEmpty()) {
+                    scheduleLiveTranslation()
+                }
+            },
+            onSegmentResult = { result ->
+                if (!isTranslateModeActive) return@startContinuousListening
+                val spoken = result.formattedText.trim()
+                translateVoicePartial = ""
+                if (spoken.isNotEmpty()) {
+                    flushTranslatePhoneticToken()
+                    if (translateInputBuffer.isNotEmpty() && !translateInputBuffer.last().isWhitespace()) {
+                        translateInputBuffer.append(' ')
+                    }
+                    translateInputBuffer.append(spoken)
+                    refreshTranslateBarUi()
+                    scheduleLiveTranslation(immediate = true)
+                } else {
+                    refreshTranslateBarUi()
+                }
+            },
+            onError = { msg ->
+                isTranslateVoiceListening = false
+                translateVoicePartial = ""
+                wasTranslateMicUiListening = false
+                translateStatusMessage = msg
+                refreshTranslateBarUi()
+            }
+        )
+        if (!started) {
+            isTranslateVoiceListening = false
+            wasTranslateMicUiListening = false
+            refreshTranslateBarUi()
+        }
+    }
+
+    private fun flushTranslateVoicePartialToBuffer() {
+        val partial = translateVoicePartial.trim()
+        translateVoicePartial = ""
+        if (partial.isNotEmpty()) {
+            flushTranslatePhoneticToken()
+            if (translateInputBuffer.isNotEmpty() && !translateInputBuffer.last().isWhitespace()) {
+                translateInputBuffer.append(' ')
+            }
+            translateInputBuffer.append(partial)
+        }
+    }
+
+    private fun stopTranslateVoiceIfActive(flushPartial: Boolean) {
+        if (!isTranslateVoiceListening && sessionController.state.value is VoiceSessionState.Idle) return
+        if (flushPartial) {
+            flushTranslateVoicePartialToBuffer()
+        } else {
+            translateVoicePartial = ""
+        }
+        isTranslateVoiceListening = false
+        wasTranslateMicUiListening = false
+        if (sessionController.state.value !is VoiceSessionState.Idle) {
+            sessionController.cancel()
         }
     }
 
@@ -3050,6 +3236,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (commitPending) {
             commitTranslateBufferToHost(appendSpace = false)
         } else {
+            stopTranslateVoiceIfActive(flushPartial = false)
             clearTranslateBuffer(clearHostComposing = true)
         }
         isTranslateModeActive = false
@@ -3068,12 +3255,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun currentTranslateDisplayBuffer(): String {
-        if (translatePhoneticToken.isEmpty()) return translateInputBuffer.toString()
-        val converted = PhoneticEngine.primaryConversion(
-            translatePhoneticToken.toString(),
-            currentSettings.activeLanguage
-        )
-        return translateInputBuffer.toString() + converted
+        val base = if (translatePhoneticToken.isEmpty()) {
+            translateInputBuffer.toString()
+        } else {
+            val converted = PhoneticEngine.primaryConversion(
+                translatePhoneticToken.toString(),
+                currentSettings.activeLanguage
+            )
+            translateInputBuffer.toString() + converted
+        }
+        if (translateVoicePartial.isEmpty()) return base
+        val spacer = if (base.isNotEmpty() && !base.last().isWhitespace()) " " else ""
+        return base + spacer + translateVoicePartial
     }
 
     private fun flushTranslatePhoneticToken() {
@@ -3090,6 +3283,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private fun handleTranslateKeyAction(action: KeyAction): Boolean {
         return when (action) {
             is KeyAction.Text -> {
+                if (isTranslateVoiceListening) {
+                    stopTranslateVoiceIfActive(flushPartial = true)
+                }
                 val out = action.output
                 if (currentSettings.activeLanguage.isPhonetic && out.length == 1 && out[0].isLetter()) {
                     translatePhoneticToken.append(out)
@@ -3106,6 +3302,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 true
             }
             is KeyAction.BanglaMatra -> {
+                if (isTranslateVoiceListening) {
+                    stopTranslateVoiceIfActive(flushPartial = true)
+                }
                 if (action.matra.isNotEmpty()) {
                     translateInputBuffer.append(action.matra)
                 }
@@ -3116,6 +3315,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 true
             }
             KeyAction.Space -> {
+                if (isTranslateVoiceListening) {
+                    stopTranslateVoiceIfActive(flushPartial = true)
+                }
                 flushTranslatePhoneticToken()
                 translateInputBuffer.append(' ')
                 refreshTranslateBarUi()
@@ -3123,6 +3325,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 true
             }
             KeyAction.Backspace -> {
+                if (isTranslateVoiceListening) {
+                    stopTranslateVoiceIfActive(flushPartial = true)
+                }
                 if (translatePhoneticToken.isNotEmpty()) {
                     translatePhoneticToken.deleteCharAt(translatePhoneticToken.length - 1)
                 } else if (translateInputBuffer.isNotEmpty()) {
@@ -3137,6 +3342,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 true
             }
             KeyAction.Enter -> {
+                stopTranslateVoiceIfActive(flushPartial = true)
                 flushTranslatePhoneticToken()
                 val textNow = translateInputBuffer.toString().trim()
                 if (textNow.isEmpty()) {
@@ -3159,9 +3365,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     private fun clearTranslateBuffer(clearHostComposing: Boolean) {
         translateDebounceJob?.cancel()
+        stopTranslateVoiceIfActive(flushPartial = false)
         translateInputBuffer.clear()
         translatePhoneticToken.clear()
+        translateVoicePartial = ""
         translateLastOutput = ""
+        translateLastSourceForOutput = ""
         translateStatusMessage = null
         if (clearHostComposing && translateHasComposing) {
             currentInputConnection?.setComposingText("", 1)
@@ -3172,6 +3381,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     private fun commitTranslateBufferToHost(appendSpace: Boolean) {
+        if (isTranslateVoiceListening) {
+            val hadPartial = translateVoicePartial.isNotBlank()
+            stopTranslateVoiceIfActive(flushPartial = true)
+            if (hadPartial) {
+                translateLastOutput = ""
+                translateLastSourceForOutput = ""
+            }
+        }
         flushTranslatePhoneticToken()
         val raw = translateInputBuffer.toString().trim()
         if (raw.isEmpty()) {
@@ -3180,19 +3397,21 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
         val ic = currentInputConnection
         val readyOutput = translateLastOutput.trim()
-        if (readyOutput.isNotEmpty()) {
+        if (readyOutput.isNotEmpty() && translateLastSourceForOutput == raw) {
             val suffix = if (appendSpace) " " else ""
             ic?.commitText(readyOutput + suffix, 1)
             translateHasComposing = false
             translateInputBuffer.clear()
             translatePhoneticToken.clear()
+            translateVoicePartial = ""
             translateLastOutput = ""
+            translateLastSourceForOutput = ""
             translateStatusMessage = "Committed"
             refreshTranslateBarUi()
             return
         }
 
-        // If user tapped Enter before debounce finished, translate immediately and commit
+        // If user tapped Confirm/Enter before debounce finished, translate immediately and commit
         val container = BornoVoiceApplication.container(this)
         translateDebounceJob?.cancel()
         translateDebounceJob = serviceScope.launch {
@@ -3214,17 +3433,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             translateHasComposing = false
             translateInputBuffer.clear()
             translatePhoneticToken.clear()
+            translateVoicePartial = ""
             translateLastOutput = ""
+            translateLastSourceForOutput = ""
             translateStatusMessage = outcome.errorMessage
             refreshTranslateBarUi()
         }
     }
 
-    private fun scheduleLiveTranslation() {
+    private fun scheduleLiveTranslation(immediate: Boolean = false) {
         translateDebounceJob?.cancel()
         val sourceText = currentTranslateDisplayBuffer().trim()
         if (sourceText.isEmpty()) {
             translateLastOutput = ""
+            translateLastSourceForOutput = ""
             translateStatusMessage = null
             if (translateHasComposing) {
                 currentInputConnection?.setComposingText("", 1)
@@ -3237,7 +3459,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         val container = BornoVoiceApplication.container(this)
         translateDebounceJob = serviceScope.launch {
-            delay(220L)
+            if (!immediate) {
+                delay(220L)
+            }
             val outcome = container.translationEngine.translate(
                 text = sourceText,
                 sourceCode = currentSettings.translateSourceLangCode,
@@ -3252,6 +3476,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             )
             if (!isTranslateModeActive) return@launch
             translateLastOutput = outcome.translatedText
+            translateLastSourceForOutput = sourceText
             val detected = TranslationLanguageCatalog.byCode(outcome.detectedSourceCode)
             val target = TranslationLanguageCatalog.byCode(outcome.targetCode)
             val scriptTag = if (outcome.appliedStyle == OutputScriptStyle.ROMANIZED) {
@@ -3281,7 +3506,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             targetCode = currentSettings.translateTargetLangCode,
             scriptStyle = currentSettings.translateOutputScriptStyle,
             inputBuffer = currentTranslateDisplayBuffer(),
-            statusMessage = translateStatusMessage
+            statusMessage = translateStatusMessage,
+            isVoiceListening = isTranslateVoiceListening &&
+                sessionController.state.value is VoiceSessionState.Listening,
         )
     }
 
@@ -3535,6 +3762,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         container.keyboardPreferences.setTranslateSourceLanguage(opt.code)
                         currentSettings = container.keyboardPreferences.settings.value
                         activePanel = ActivePanel.KEYBOARD
+                        if (isTranslateVoiceListening) {
+                            startTranslateVoiceListening()
+                        }
                         applyThemeStyling()
                         renderActiveBodyPanel()
                         scheduleLiveTranslation()

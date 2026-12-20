@@ -8,9 +8,11 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import com.example.R
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.TranslationLangOption
@@ -31,6 +33,7 @@ object KeyboardTranslateViews {
         val scriptToggleBtn: TextView,
         val inputFieldText: TextView,
         val statusText: TextView,
+        val micBtn: ImageView,
         val clearBtn: TextView,
         val commitBtn: TextView,
     )
@@ -42,6 +45,7 @@ object KeyboardTranslateViews {
         onSwapLangs: () -> Unit,
         onPickTargetLang: () -> Unit,
         onPickScriptStyle: () -> Unit,
+        onToggleMic: () -> Unit,
         onClearBuffer: () -> Unit,
         onCommitBuffer: () -> Unit,
     ): TranslateBarHolder {
@@ -135,7 +139,7 @@ object KeyboardTranslateViews {
         headerRow.addView(targetLangBtn)
         headerRow.addView(scriptToggleBtn)
 
-        // Row 2: [Type here to translate… | ] [✕] [✓]
+        // Row 2: [Type here to translate… | ] [🎤] [✕] [✓]
         val inputRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -170,6 +174,15 @@ object KeyboardTranslateViews {
         inputBox.addView(inputFieldText)
         inputBox.addView(statusText)
 
+        val micBtn = ImageView(context).apply {
+            setImageResource(R.drawable.ic_keyboard_mic)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(7), dp(6), dp(7), dp(6))
+            contentDescription = "Speak to translate"
+            layoutParams = LinearLayout.LayoutParams(dp(34), dp(32)).apply { marginEnd = dp(4) }
+            setOnClickListener { onToggleMic() }
+        }
+
         val clearBtn = TextView(context).apply {
             text = "✕"
             gravity = Gravity.CENTER
@@ -191,6 +204,7 @@ object KeyboardTranslateViews {
         }
 
         inputRow.addView(inputBox)
+        inputRow.addView(micBtn)
         inputRow.addView(clearBtn)
         inputRow.addView(commitBtn)
 
@@ -206,6 +220,7 @@ object KeyboardTranslateViews {
             scriptToggleBtn = scriptToggleBtn,
             inputFieldText = inputFieldText,
             statusText = statusText,
+            micBtn = micBtn,
             clearBtn = clearBtn,
             commitBtn = commitBtn,
         )
@@ -220,6 +235,7 @@ object KeyboardTranslateViews {
         scriptStyle: OutputScriptStyle,
         inputBuffer: String,
         statusMessage: String?,
+        isVoiceListening: Boolean = false,
     ) {
         val accent = theme.accent.toInt()
         val keyBg = theme.keyBg.toInt()
@@ -228,6 +244,7 @@ object KeyboardTranslateViews {
         val subText = theme.keySubText.toInt()
         val border = theme.keyBorder.toInt()
         val onAccent = contrastText(accent)
+        val listeningRed = 0xFFDC2626.toInt()
 
         holder.root.setBackgroundColor(theme.toolbarBg.toInt())
         holder.closeBtn.background = rounded(context, funcBg, 8f)
@@ -261,21 +278,45 @@ object KeyboardTranslateViews {
         holder.scriptToggleBtn.setTextColor(if (isRomanized) onAccent else keyText)
 
         val inputParent = holder.inputFieldText.parent as View
-        inputParent.background = rounded(context, keyBg, 10f, accent)
+        inputParent.background = rounded(context, keyBg, 10f, if (isVoiceListening) listeningRed else accent)
         if (inputBuffer.isEmpty()) {
-            holder.inputFieldText.text = "Type here to translate (${srcOpt.shortCode} → ${tgtOpt.shortCode})…"
-            holder.inputFieldText.setTextColor(subText)
+            holder.inputFieldText.text = if (isVoiceListening) {
+                "Speak now (${srcOpt.displayName})…"
+            } else {
+                "Type here to translate (${srcOpt.shortCode} → ${tgtOpt.shortCode})…"
+            }
+            holder.inputFieldText.setTextColor(if (isVoiceListening) accent else subText)
         } else {
             holder.inputFieldText.text = "$inputBuffer│"
             holder.inputFieldText.setTextColor(keyText)
         }
 
-        if (!statusMessage.isNullOrBlank()) {
+        if (isVoiceListening) {
+            holder.statusText.visibility = View.VISIBLE
+            holder.statusText.text = if (!statusMessage.isNullOrBlank()) {
+                "● Listening · $statusMessage"
+            } else {
+                "● Listening (${srcOpt.shortCode}) · Tap ■ to stop"
+            }
+            holder.statusText.setTextColor(0xFFEF4444.toInt())
+        } else if (!statusMessage.isNullOrBlank()) {
             holder.statusText.visibility = View.VISIBLE
             holder.statusText.text = statusMessage
             holder.statusText.setTextColor(accent)
         } else {
             holder.statusText.visibility = View.GONE
+        }
+
+        if (isVoiceListening) {
+            holder.micBtn.setImageResource(R.drawable.ic_keyboard_stop)
+            holder.micBtn.background = rounded(context, listeningRed, 8f)
+            holder.micBtn.setColorFilter(0xFFFFFFFF.toInt())
+            holder.micBtn.contentDescription = "Stop voice input"
+        } else {
+            holder.micBtn.setImageResource(R.drawable.ic_keyboard_mic)
+            holder.micBtn.background = rounded(context, funcBg, 8f, border)
+            holder.micBtn.setColorFilter(accent)
+            holder.micBtn.contentDescription = "Speak to translate"
         }
 
         holder.clearBtn.background = rounded(context, funcBg, 8f)

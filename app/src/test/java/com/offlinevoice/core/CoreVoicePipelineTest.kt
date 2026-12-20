@@ -1116,5 +1116,45 @@ class CoreVoicePipelineTest {
         assertEquals("আমি", preds[1].text)
         assertTrue(preds[1].isAutoCorrection)
     }
-}
 
+    @Test
+    fun translateVoiceSourceMappingAndPostProcessorRespectSourceLanguage() {
+        val autoCfg = TranslationLanguageCatalog.resolveSpeechSource("auto")
+        assertEquals(VoiceMode.AUTO_DETECT, autoCfg.voiceMode)
+        assertNull(autoCfg.overrideLocaleTag)
+
+        val bnCfg = TranslationLanguageCatalog.resolveSpeechSource("bn")
+        assertEquals(VoiceMode.BANGLA_TRANSCRIBE, bnCfg.voiceMode)
+        assertEquals("bn-BD", bnCfg.overrideLocaleTag)
+
+        val enCfg = TranslationLanguageCatalog.resolveSpeechSource("en")
+        assertEquals(VoiceMode.ENGLISH_TRANSLATE, enCfg.voiceMode)
+        assertEquals("en-US", enCfg.overrideLocaleTag)
+
+        val hiCfg = TranslationLanguageCatalog.resolveSpeechSource("hi")
+        assertEquals(VoiceMode.AUTO_DETECT, hiCfg.voiceMode)
+        assertEquals("hi-IN", hiCfg.overrideLocaleTag)
+
+        val jaCfg = TranslationLanguageCatalog.resolveSpeechSource("ja")
+        assertEquals(VoiceMode.AUTO_DETECT, jaCfg.voiceMode)
+        assertEquals("ja-JP", jaCfg.overrideLocaleTag)
+
+        // Non-English Latin languages keep native casing/particles without English "i" -> "I" override
+        val italianFormatted = TextPostProcessor.format(
+            rawText = "ciao i ragazzi sono qui",
+            mode = VoiceMode.AUTO_DETECT,
+            autoPunctuation = true,
+            overrideLocaleTag = "it-IT"
+        )
+        assertEquals("ciao i ragazzi sono qui", italianFormatted)
+
+        // Hindi override preserves clean Devanagari without forcing English period or Bangla dari
+        val hindiFormatted = TextPostProcessor.format(
+            rawText = "नमस्ते आप कैसे हैं",
+            mode = VoiceMode.AUTO_DETECT,
+            autoPunctuation = true,
+            overrideLocaleTag = "hi-IN"
+        )
+        assertEquals("नमस्ते आप कैसे हैं", hindiFormatted)
+    }
+}

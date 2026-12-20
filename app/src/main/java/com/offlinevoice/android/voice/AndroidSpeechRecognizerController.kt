@@ -51,6 +51,9 @@ class AndroidSpeechRecognizerController(
     private val waveformBars = ArrayDeque<Float>(WAVEFORM_BAR_COUNT)
     private var speechRecognizer: SpeechRecognizer? = null
     private var activeMode: VoiceMode? = null
+    private var activeOverrideLocaleTag: String? = null
+    private var lastRecognizerLocaleTag: String? = null
+    private var hasStartedRecognizer: Boolean = false
     private var isContinuousSessionActive: Boolean = false
     private var sessionStartTimeMs: Long = 0L
     private var segmentStartTimeMs: Long = 0L
@@ -74,6 +77,7 @@ class AndroidSpeechRecognizerController(
     fun startContinuousListening(
         mode: VoiceMode,
         settingsProvider: suspend () -> VoiceSettings,
+        overrideLocaleTag: String? = null,
         onPartialResult: (String) -> Unit = {},
         onSegmentResult: (TranscriptionResult) -> Unit,
         onError: (String) -> Unit = {}
@@ -93,6 +97,7 @@ class AndroidSpeechRecognizerController(
 
         cancelPendingRestart()
         activeMode = mode
+        activeOverrideLocaleTag = overrideLocaleTag?.trim()?.takeIf { it.isNotEmpty() }
         isContinuousSessionActive = true
         activeSettingsProvider = settingsProvider
         activePartialCallback = onPartialResult
@@ -122,6 +127,7 @@ class AndroidSpeechRecognizerController(
      */
     fun stopListening() {
         val mode = activeMode ?: return
+        val overrideLocale = activeOverrideLocaleTag
         val trailingPartial = latestPartialText.trim()
         val settingsProvider = activeSettingsProvider
         val segmentCallback = activeSegmentCallback
@@ -132,6 +138,7 @@ class AndroidSpeechRecognizerController(
         cancelPendingRestart()
         tickerJob?.cancel()
         activeMode = null
+        activeOverrideLocaleTag = null
         latestPartialText = ""
         activeSettingsProvider = null
         activePartialCallback = null
@@ -154,7 +161,8 @@ class AndroidSpeechRecognizerController(
                 val formatted = TextPostProcessor.format(
                     rawText = trailingPartial,
                     mode = mode,
-                    autoPunctuation = settings.autoPunctuation
+                    autoPunctuation = settings.autoPunctuation,
+                    overrideLocaleTag = overrideLocale
                 )
                 if (formatted.isNotBlank()) {
                     segmentCallback(
@@ -180,6 +188,7 @@ class AndroidSpeechRecognizerController(
         tickerJob?.cancel()
         val partialCallback = activePartialCallback
         activeMode = null
+        activeOverrideLocaleTag = null
         latestPartialText = ""
         activePartialCallback = null
         activeSegmentCallback = null
@@ -212,12 +221,16 @@ class AndroidSpeechRecognizerController(
     private fun startRecognizerSegmentLocked(mode: VoiceMode, recreateRecognizer: Boolean) {
         if (!isContinuousSessionActive || activeMode != mode) return
         try {
-            if (recreateRecognizer) {
+            val effectiveLocale = activeOverrideLocaleTag ?: mode.localeTag
+            val localeChanged = hasStartedRecognizer && lastRecognizerLocaleTag != effectiveLocale
+            if (recreateRecognizer || localeChanged) {
                 destroyRecognizerLocked()
             }
+            lastRecognizerLocaleTag = effectiveLocale
+            hasStartedRecognizer = true
             segmentStartTimeMs = System.currentTimeMillis()
             latestPartialText = ""
-            ensureRecognizer().startListening(buildIntent(mode))
+            ensureRecognizer().startListening(buildIntent(mode, activeOverrideLocaleTag))
         } catch (e: Exception) {
             if (isContinuousSessionActive) {
                 scheduleSegmentRestart(mode, delayMs = RESTART_DELAY_RECOVERY_MS, recreateRecognizer = true)
@@ -260,17 +273,18 @@ class AndroidSpeechRecognizerController(
         speechRecognizer = null
     }
 
-    private fun buildIntent(mode: VoiceMode): Intent {
+    private fun buildIntent(mode: VoiceMode, overrideLocaleTag: String?): Intent {
+        val effectiveLocale = overrideLocaleTag?.trim()?.takeIf { it.isNotEmpty() } ?: mode.localeTag
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            if (mode == VoiceMode.AUTO_DETECT) {
+            if (effectiveLocale.isEmpty()) {
                 // Enable multi-language auto-detection and automatic switching across spoken languages
                 putExtra("android.speech.extra.ENABLE_LANGUAGE_DETECTION", true)
                 putExtra("android.speech.extra.ENABLE_LANGUAGE_SWITCH", "balanced")
                 putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, false)
             } else {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, mode.localeTag)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, mode.localeTag)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, effectiveLocale)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, effectiveLocale)
             }
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
@@ -379,6 +393,7 @@ class AndroidSpeechRecognizerController(
 
     private fun deliverSegmentAndContinue(mode: VoiceMode, rawText: String) {
         val settingsProvider = activeSettingsProvider
+        val overrideLocale = activeOverrideLocaleTag
         val onSegment = activeSegmentCallback ?: return
         val elapsedMs = (System.currentTimeMillis() - segmentStartTimeMs).coerceAtLeast(1L)
 
@@ -387,7 +402,8 @@ class AndroidSpeechRecognizerController(
             val formatted = TextPostProcessor.format(
                 rawText = rawText,
                 mode = mode,
-                autoPunctuation = settings.autoPunctuation
+                autoPunctuation = settings.autoPunctuation,
+                overrideLocaleTag = overrideLocale
             )
             if (formatted.isNotBlank()) {
                 onSegment(
@@ -409,6 +425,7 @@ class AndroidSpeechRecognizerController(
         cancelPendingRestart()
         tickerJob?.cancel()
         activeMode = null
+        activeOverrideLocaleTag = null
         latestPartialText = ""
         activeSettingsProvider = null
         activePartialCallback = null
