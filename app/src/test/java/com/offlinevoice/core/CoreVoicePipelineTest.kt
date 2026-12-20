@@ -25,6 +25,7 @@ import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
 import com.offlinevoice.core.keyboard.SmartBackspacePolicy
 import com.offlinevoice.core.keyboard.SmartEnterAction
+import com.offlinevoice.core.keyboard.SmartSuggestionReplacer
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.SuggestionsBackupData
 import com.offlinevoice.core.keyboard.TextPredictionEngine
@@ -1234,5 +1235,150 @@ class CoreVoicePipelineTest {
         assertEquals("अच्छा", OfflineTranslationGlossary.lookup("ভালো", "hi", OutputScriptStyle.NATIVE))
         assertEquals("accha", OfflineTranslationGlossary.lookup("bhalo", "hi", OutputScriptStyle.ROMANIZED))
         assertEquals("dhanyawad", OfflineTranslationGlossary.lookup("ধন্যবাদ", "hi", OutputScriptStyle.ROMANIZED))
+    }
+
+    @Test
+    fun smartSuggestionReplacerPreventsAppendingAcrossAllAppsAndTermux() {
+        // Standard editor: typing "e" and tapping "exit" deletes 1 char before committing "exit "
+        val standard = SmartSuggestionReplacer.plan(
+            word = "exit",
+            hasComposing = false,
+            composingText = "",
+            extractedWord = "e",
+            shadowWord = "e",
+            textBeforePartial = "e",
+            charBeforeEmpty = null,
+            isTerminalOrNull = false,
+        )
+        assertFalse(standard.replaceViaComposing)
+        assertEquals(1, standard.deleteLength)
+        assertFalse(standard.useRawDeleteKeys)
+        assertEquals("exit ", standard.commitText)
+
+        // Case mismatch (auto-cap "E" vs tracked "e") still replaces instead of appending "Eexit"
+        val caseMismatch = SmartSuggestionReplacer.plan(
+            word = "Exit",
+            hasComposing = false,
+            composingText = "",
+            extractedWord = "e",
+            shadowWord = "e",
+            textBeforePartial = "E",
+            charBeforeEmpty = null,
+            isTerminalOrNull = false,
+        )
+        assertEquals(1, caseMismatch.deleteLength)
+        assertEquals("Exit ", caseMismatch.commitText)
+
+        // Termux / TYPE_NULL: getTextBeforeCursor returns empty, shadow word is "e" -> raw KEYCODE_DEL(1)
+        val termux = SmartSuggestionReplacer.plan(
+            word = "exit",
+            hasComposing = false,
+            composingText = "",
+            extractedWord = "e",
+            shadowWord = "e",
+            textBeforePartial = "",
+            charBeforeEmpty = null,
+            isTerminalOrNull = true,
+        )
+        assertFalse(termux.replaceViaComposing)
+        assertEquals(1, termux.deleteLength)
+        assertTrue(termux.useRawDeleteKeys)
+        assertEquals("exit ", termux.commitText)
+
+        // Termux with phonetic composing buffer bypasses unreliable composing span with raw deletes
+        val termuxComposing = SmartSuggestionReplacer.plan(
+            word = "এক",
+            hasComposing = true,
+            composingText = "ek",
+            extractedWord = "ek",
+            shadowWord = "",
+            textBeforePartial = null,
+            charBeforeEmpty = null,
+            isTerminalOrNull = true,
+        )
+        assertFalse(termuxComposing.replaceViaComposing)
+        assertEquals(2, termuxComposing.deleteLength)
+        assertTrue(termuxComposing.useRawDeleteKeys)
+        assertEquals("এক ", termuxComposing.commitText)
+
+        // Standard app composing buffer replaces cleanly via commitText without manual delete
+        val normalComposing = SmartSuggestionReplacer.plan(
+            word = "একটি",
+            hasComposing = true,
+            composingText = "ekti",
+            extractedWord = "ekti",
+            shadowWord = "",
+            textBeforePartial = null,
+            charBeforeEmpty = null,
+            isTerminalOrNull = false,
+        )
+        assertTrue(normalComposing.replaceViaComposing)
+        assertEquals(0, normalComposing.deleteLength)
+        assertEquals("একটি ", normalComposing.commitText)
+
+        // Empty box: zero deletion
+        val emptyBox = SmartSuggestionReplacer.plan(
+            word = "Hi",
+            hasComposing = false,
+            composingText = "",
+            extractedWord = "",
+            shadowWord = "",
+            textBeforePartial = null,
+            charBeforeEmpty = "",
+            isTerminalOrNull = false,
+        )
+        assertEquals(0, emptyBox.deleteLength)
+        assertEquals("Hi ", emptyBox.commitText)
+    }
+
+    @Test
+    fun bengaliToHindiAndHinglishTranslationAccuracyDistinguishesWorkFromJob() {
+        assertEquals(
+            "मैं एक काम करना चाहता हूँ",
+            OfflineTranslationGlossary.lookup("আমি একটি কাজ করতে চাই", "hi", OutputScriptStyle.NATIVE)
+        )
+        assertEquals(
+            "main ek kaam karna chahta hoon",
+            OfflineTranslationGlossary.lookup("আমি একটি কাজ করতে চাই", "hi", OutputScriptStyle.ROMANIZED)
+        )
+        assertEquals(
+            "I want to do a task",
+            OfflineTranslationGlossary.lookup("আমি একটি কাজ করতে চাই", "en", OutputScriptStyle.NATIVE)
+        )
+
+        // চাকরি stays नौकरी / naukri (job), distinct from কাজ -> काम / kaam (work)
+        assertEquals(
+            "मैं नौकरी करना चाहता हूँ",
+            OfflineTranslationGlossary.lookup("আমি চাকরি করতে চাই", "hi", OutputScriptStyle.NATIVE)
+        )
+        assertEquals(
+            "main naukri karna chahta hoon",
+            OfflineTranslationGlossary.lookup("আমি চাকরি করতে চাই", "hi", OutputScriptStyle.ROMANIZED)
+        )
+
+        // Contextual ML Kit refinement fixes কাজ mistranslated as नौकरी and present চাই shifted to चाहूँगा
+        val refinedNative = OfflineTranslationGlossary.refineTranslation(
+            sourceText = "আমি আজ একটি নতুন কাজ করতে চাই",
+            rawTranslated = "मैं आज नौकरी करना चाहूँगा",
+            sourceCode = "bn",
+            targetCode = "hi",
+            scriptStyle = OutputScriptStyle.NATIVE,
+        )
+        assertEquals("मैं आज एक काम करना चाहता हूँ", refinedNative)
+
+        val refinedHinglish = OfflineTranslationGlossary.refineTranslation(
+            sourceText = "আমি আজ একটি নতুন কাজ করতে চাই",
+            rawTranslated = "मैं आज नौकरी करना चाहूँगा",
+            sourceCode = "bn",
+            targetCode = "hi",
+            scriptStyle = OutputScriptStyle.ROMANIZED,
+        )
+        assertEquals("main aaj ek kaam karna chahta hoon", refinedHinglish)
+
+        // Natural Hinglish romanization avoids awkward medial schwa ("karana")
+        assertEquals(
+            "main ek kaam karna chahta hoon",
+            TransliterationEngine.toPhoneticRomanized("मैं एक काम करना चाहता हूँ", "hi")
+        )
     }
 }

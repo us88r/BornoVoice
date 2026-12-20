@@ -250,13 +250,34 @@ object OfflineTranslationGlossary {
         Concept(
             bn = "কাজ",
             bnRoman = "kaj",
+            bnAliases = setOf("kaaj"),
             hi = "काम",
             hiRoman = "kaam",
+            hiAliases = setOf("kam"),
             en = "work",
+            enAliases = setOf("work", "task"),
             ar = "عمل",
             arRoman = "amal",
             ur = "کام",
             urRoman = "kaam",
+            ja = "仕事",
+            jaRoman = "shigoto",
+        ),
+        Concept(
+            bn = "চাকরি",
+            bnRoman = "chakri",
+            bnAliases = setOf("চাকরী", "chakori"),
+            hi = "नौकरी",
+            hiRoman = "naukri",
+            hiAliases = setOf("naukaree", "नोकरी"),
+            en = "job",
+            enAliases = setOf("job", "employment"),
+            ar = "وظيفة",
+            arRoman = "wazifa",
+            ur = "نوکری",
+            urRoman = "naukri",
+            ja = "就職",
+            jaRoman = "shuushoku",
         ),
         Concept(
             bn = "নাম",
@@ -444,6 +465,211 @@ object OfflineTranslationGlossary {
             ur = "رات",
             urRoman = "raat",
         ),
+        Concept(
+            bn = "সাহায্য",
+            bnRoman = "sahajjo",
+            bnAliases = setOf("shohojogita"),
+            hi = "मदद",
+            hiRoman = "madad",
+            en = "help",
+            ar = "مساعدة",
+            arRoman = "musaada",
+            ur = "مدد",
+            urRoman = "madad",
+        ),
+        Concept(
+            bn = "প্রশ্ন",
+            bnRoman = "proshno",
+            bnAliases = setOf("prosno"),
+            hi = "सवाल",
+            hiRoman = "sawal",
+            hiAliases = setOf("प्रश्न"),
+            en = "question",
+            ar = "سؤال",
+            arRoman = "sual",
+            ur = "سوال",
+            urRoman = "sawal",
+        ),
+        Concept(
+            bn = "উত্তর",
+            bnRoman = "uttor",
+            hi = "जवाब",
+            hiRoman = "jawab",
+            hiAliases = setOf("उत्तर"),
+            en = "answer",
+            ar = "جواب",
+            arRoman = "jawab",
+            ur = "جواب",
+            urRoman = "jawab",
+        ),
+        Concept(
+            bn = "সমস্যা",
+            bnRoman = "shomossa",
+            bnAliases = setOf("somossa"),
+            hi = "समस्या",
+            hiRoman = "samasya",
+            en = "problem",
+            ar = "مشكلة",
+            arRoman = "mushkila",
+            ur = "مسئلہ",
+            urRoman = "masla",
+        ),
+        Concept(
+            bn = "সমাধান",
+            bnRoman = "shomadhan",
+            bnAliases = setOf("somadhan"),
+            hi = "समाधान",
+            hiRoman = "samadhan",
+            en = "solution",
+            ar = "حل",
+            arRoman = "hall",
+            ur = "حل",
+            urRoman = "hal",
+        ),
+        Concept(
+            bn = "বাজার",
+            bnRoman = "bajar",
+            bnAliases = setOf("bazaar"),
+            hi = "बाज़ार",
+            hiRoman = "bazar",
+            en = "market",
+            ar = "سوق",
+            arRoman = "suq",
+            ur = "بازار",
+            urRoman = "bazar",
+        ),
+        Concept(
+            bn = "দোকান",
+            bnRoman = "dokan",
+            hi = "दुकान",
+            hiRoman = "dukaan",
+            en = "shop",
+            ar = "متجر",
+            arRoman = "matjar",
+            ur = "دکان",
+            urRoman = "dukaan",
+        ),
+        Concept(
+            bn = "চা",
+            bnRoman = "cha",
+            hi = "चाय",
+            hiRoman = "chai",
+            en = "tea",
+            ar = "شاي",
+            arRoman = "shay",
+            ur = "چائے",
+            urRoman = "chai",
+        ),
+        Concept(
+            bn = "আমি একটি কাজ করতে চাই",
+            bnRoman = "ami ekti kaj korte chai",
+            bnAliases = setOf("ami ekta kaj korte chai", "আমি একটা কাজ করতে চাই"),
+            hi = "मैं एक काम करना चाहता हूँ",
+            hiRoman = "main ek kaam karna chahta hoon",
+            en = "I want to do a task",
+            ar = "أريد أن أقوم بعمل",
+            arRoman = "ureed an aqum bi-amal",
+            ur = "میں ایک کام کرنا چاہتا ہوں",
+            urRoman = "main ek kaam karna chahta hoon",
+            ja = "仕事を一つしたいです",
+            jaRoman = "shigoto o hitotsu shitai desu",
+        ),
+        Concept(
+            bn = "আমি একটি কাজ করতে চাই না",
+            bnRoman = "ami ekti kaj korte chai na",
+            bnAliases = setOf("ami ekta kaj korte chai na", "আমি একটা কাজ করতে চাই না"),
+            hi = "मैं एक काम करना नहीं चाहता हूँ",
+            hiRoman = "main ek kaam karna nahi chahta hoon",
+            en = "I do not want to do a task",
+            ur = "میں ایک کام کرنا نہیں چاہتا ہوں",
+            urRoman = "main ek kaam karna nahi chahta hoon",
+        ),
+        Concept(
+            bn = "আমি চাকরি করতে চাই",
+            bnRoman = "ami chakri korte chai",
+            bnAliases = setOf("আমি একটি চাকরি করতে চাই", "আমি একটা চাকরি করতে চাই"),
+            hi = "मैं नौकरी करना चाहता हूँ",
+            hiRoman = "main naukri karna chahta hoon",
+            en = "I want to do a job",
+            ur = "میں نوکری کرنا چاہتا ہوں",
+            urRoman = "main naukri karna chahta hoon",
+        ),
+        Concept(
+            bn = "আমি কাজ করতে চাই",
+            bnRoman = "ami kaj korte chai",
+            hi = "मैं काम करना चाहता हूँ",
+            hiRoman = "main kaam karna chahta hoon",
+            en = "I want to work",
+            ur = "میں کام کرنا چاہتا ہوں",
+            urRoman = "main kaam karna chahta hoon",
+        ),
+        Concept(
+            bn = "আমি বাড়ি যেতে চাই",
+            bnRoman = "ami bari jete chai",
+            bnAliases = setOf("আমি বাড়ি যেতে চাই", "আমি বাসায় যেতে চাই"),
+            hi = "मैं घर जाना चाहता हूँ",
+            hiRoman = "main ghar jana chahta hoon",
+            en = "I want to go home",
+            ur = "میں گھر جانا چاہتا ہوں",
+            urRoman = "main ghar jana chahta hoon",
+        ),
+        Concept(
+            bn = "আমি পানি খেতে চাই",
+            bnRoman = "ami pani khete chai",
+            bnAliases = setOf("আমি জল খেতে চাই", "ami jol khete chai"),
+            hi = "मैं पानी पीना चाहता हूँ",
+            hiRoman = "main paani peena chahta hoon",
+            en = "I want to drink water",
+            ur = "میں پانی پینا چاہتا ہوں",
+            urRoman = "main paani peena chahta hoon",
+        ),
+        Concept(
+            bn = "আমি তোমার সাথে কথা বলতে চাই",
+            bnRoman = "ami tomar sathe kotha bolte chai",
+            hi = "मैं तुमसे बात करना चाहता हूँ",
+            hiRoman = "main tumse baat karna chahta hoon",
+            en = "I want to talk to you",
+            ur = "میں تم سے بات کرنا چاہتا ہوں",
+            urRoman = "main tumse baat karna chahta hoon",
+        ),
+        Concept(
+            bn = "আমি তোমাকে সাহায্য করতে চাই",
+            bnRoman = "ami tomake sahajjo korte chai",
+            hi = "मैं तुम्हारी मदद करना चाहता हूँ",
+            hiRoman = "main tumhari madad karna chahta hoon",
+            en = "I want to help you",
+            ur = "میں تمہاری مدد کرنا چاہتا ہوں",
+            urRoman = "main tumhari madad karna chahta hoon",
+        ),
+        Concept(
+            bn = "আমি বাংলা শিখতে চাই",
+            bnRoman = "ami bangla shikhte chai",
+            hi = "मैं बांग्ला सीखना चाहता हूँ",
+            hiRoman = "main bangla sikhna chahta hoon",
+            en = "I want to learn Bengali",
+            ur = "میں بنگالی سیکھنا چاہتا ہوں",
+            urRoman = "main bangla sikhna chahta hoon",
+        ),
+        Concept(
+            bn = "তোমার নাম কি",
+            bnRoman = "tomar nam ki",
+            bnAliases = setOf("তোমার নাম কী", "আপনার নাম কি", "আপনার নাম কী"),
+            hi = "तुम्हारा नाम क्या है",
+            hiRoman = "tumhara naam kya hai",
+            en = "What is your name",
+            ur = "تمہارا نام کیا ہے",
+            urRoman = "tumhara naam kya hai",
+        ),
+        Concept(
+            bn = "এটা খুব ভালো",
+            bnRoman = "eta khub bhalo",
+            bnAliases = setOf("এটি খুব ভালো"),
+            hi = "यह बहुत अच्छा है",
+            hiRoman = "yeh bahut accha hai",
+            en = "This is very good",
+            ur = "یہ بہت اچھا ہے",
+            urRoman = "yeh bahut accha hai",
+        ),
     )
 
     // Unambiguous Banglish words that should normalize to Bengali script when source is "bn" or "auto"
@@ -453,7 +679,7 @@ object OfflineTranslationGlossary {
         "kemon", "kamon", "dhonnobad", "donnobad", "kothay", "kothai", "ekhon", "ekhane",
         "bondhu", "khabar", "shundor", "sundor", "shobai", "sobai", "ektu", "kintu", "jodi",
         "tahole", "jonno", "sathe", "theke", "bhat", "nomoshkar", "duti", "duita", "bangla",
-        "bangladesh", "taka"
+        "bangladesh", "taka", "kaj", "kaaj", "korte", "chai", "chakri", "sahajjo"
     )
 
     // Unambiguous Hinglish words that should normalize to Devanagari when source is "hi"
@@ -461,7 +687,7 @@ object OfflineTranslationGlossary {
         "namaste", "namaskar", "dhanyawad", "dhanyavaad", "shukriya", "accha", "acha",
         "bahut", "bohot", "kaise", "kaisa", "kahan", "kyunki", "lekin", "theek", "thik",
         "nahi", "nahin", "haan", "pyar", "pyaar", "dost", "ghar", "paani", "khana", "abhi",
-        "yahan", "wahan", "tumhara", "mera"
+        "yahan", "wahan", "tumhara", "mera", "kaam", "karna", "chahta", "hoon", "naukri"
     )
 
     private val exactLookup: Map<String, Concept> by lazy {
@@ -568,6 +794,104 @@ object OfflineTranslationGlossary {
             "ja" -> if (wantRoman) concept.jaRoman ?: concept.ja else concept.ja
             else -> null
         }
+    }
+
+    /**
+     * Post-processes an ML Kit translation output using source-aware vocabulary & tense rules
+     * so basic mistranslations (like Bengali `কাজ`/work becoming `नौकरी`/naukaree or present
+     * desire `চাই`/want shifting to future `चाहूँगा`/chahoonga) are fixed cleanly.
+     */
+    fun refineTranslation(
+        sourceText: String,
+        rawTranslated: String,
+        sourceCode: String,
+        targetCode: String,
+        scriptStyle: OutputScriptStyle = OutputScriptStyle.NATIVE,
+    ): String {
+        val exact = lookup(sourceText, targetCode, scriptStyle)
+        if (exact != null) return exact
+
+        val src = TranslationLanguageCatalog.normalizeCode(sourceCode)
+        val tgt = TranslationLanguageCatalog.normalizeCode(targetCode)
+        val srcTrim = sourceText.trim()
+        var corrected = rawTranslated.trim()
+
+        if (src == "bn" && tgt == "hi") {
+            val hasKaj = srcTrim.contains("কাজ")
+            val hasChakri = srcTrim.contains("চাকরি") || srcTrim.contains("চাকরী")
+            if (hasKaj && !hasChakri) {
+                corrected = corrected
+                    .replace("नौकरियाँ", "काम")
+                    .replace("नौकरियां", "काम")
+                    .replace("नौकरी", "काम")
+                    .replace("नोकरी", "काम")
+            }
+
+            // Fix present desire tense (`চাই` = want -> `चाहता हूँ`), avoiding future `चाहूँगा`
+            val hasPresentWant = srcTrim.contains("চাই") &&
+                !srcTrim.contains("চাইবো") &&
+                !srcTrim.contains("চাইব") &&
+                !srcTrim.contains("চাইবেন")
+            if (hasPresentWant) {
+                corrected = corrected
+                    .replace("चाहूँगा", "चाहता हूँ")
+                    .replace("चाहूंगा", "चाहता हूँ")
+            }
+
+            // Preserve omitted `एक` when Bengali explicitly has `একটি` / `একটা`
+            val hasEkti = srcTrim.contains("একটি") || srcTrim.contains("একটা")
+            if (hasEkti && corrected.startsWith("मैं ") && !corrected.contains(" एक ")) {
+                val targetNouns = listOf("काम", "किताब", "दोस्त", "बात", "सवाल", "समस्या", "मदद", "कहानी")
+                for (noun in targetNouns) {
+                    if (corrected.contains(" $noun")) {
+                        corrected = corrected.replaceFirst(" $noun", " एक $noun")
+                        break
+                    }
+                }
+            }
+        } else if (src == "bn" && tgt == "en") {
+            val hasKaj = srcTrim.contains("কাজ")
+            val hasChakri = srcTrim.contains("চাকরি") || srcTrim.contains("চাকরী")
+            if (hasKaj && !hasChakri) {
+                corrected = corrected
+                    .replace(Regex("\\bdo a job\\b", RegexOption.IGNORE_CASE), "do a task")
+                    .replace(Regex("\\ba job\\b", RegexOption.IGNORE_CASE), "a task")
+            }
+        } else if (src == "hi" && tgt == "bn") {
+            val hasKam = srcTrim.contains("काम")
+            val hasNaukri = srcTrim.contains("नौकरी") || srcTrim.contains("नोकरी")
+            if (hasKam && !hasNaukri) {
+                corrected = corrected
+                    .replace("চাকরী", "কাজ")
+                    .replace("চাকরি", "কাজ")
+            } else if (hasNaukri && !hasKam) {
+                corrected = corrected.replace("কাজ", "চাকরি")
+            }
+        } else if (src == "en" && tgt == "bn") {
+            val lowerSrc = srcTrim.lowercase()
+            if (Regex("\\b(work|task)\\b").containsMatchIn(lowerSrc) &&
+                !Regex("\\b(job|employment|career)\\b").containsMatchIn(lowerSrc)
+            ) {
+                corrected = corrected
+                    .replace("চাকরী", "কাজ")
+                    .replace("চাকরি", "কাজ")
+            }
+        } else if (src == "en" && tgt == "hi") {
+            val lowerSrc = srcTrim.lowercase()
+            if (Regex("\\b(work|task)\\b").containsMatchIn(lowerSrc) &&
+                !Regex("\\b(job|employment|career)\\b").containsMatchIn(lowerSrc)
+            ) {
+                corrected = corrected
+                    .replace("नौकरी", "काम")
+                    .replace("नोकरी", "काम")
+            }
+        }
+
+        return TransliterationEngine.formatOutputForScript(
+            text = corrected,
+            languageCode = tgt,
+            style = scriptStyle,
+        )
     }
 
     private fun normalizeKey(text: String): String =

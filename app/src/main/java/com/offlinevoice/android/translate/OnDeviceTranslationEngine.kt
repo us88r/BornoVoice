@@ -127,6 +127,14 @@ class OnDeviceTranslationEngine {
             targetCode = resolvedTarget,
             scriptStyle = scriptStyle,
         )
+        if (glossaryHit != null) {
+            return@withContext TranslationOutcome(
+                translatedText = glossaryHit,
+                detectedSourceCode = resolvedSource,
+                targetCode = resolvedTarget,
+                appliedStyle = scriptStyle,
+            )
+        }
 
         val mlSource = TranslateLanguage.fromLanguageTag(resolvedSource)
         val mlTarget = TranslateLanguage.fromLanguageTag(resolvedTarget)
@@ -167,21 +175,12 @@ class OnDeviceTranslationEngine {
             val conditions = DownloadConditions.Builder().build()
             translator.downloadModelIfNeeded(conditions).awaitTask()
             val rawTranslated = translator.translate(normalizedInput).awaitTask()
-            val looksUntranslated = rawTranslated.trim().equals(normalizedInput.trim(), ignoreCase = true) ||
-                rawTranslated.trim().equals(trimmed, ignoreCase = true)
-            if (looksUntranslated && glossaryHit != null) {
-                return@runCatching TranslationOutcome(
-                    translatedText = glossaryHit,
-                    detectedSourceCode = resolvedSource,
-                    targetCode = resolvedTarget,
-                    appliedStyle = scriptStyle,
-                    downloadedModel = downloadedAny,
-                )
-            }
-            val formatted = TransliterationEngine.formatOutputForScript(
-                text = rawTranslated,
-                languageCode = resolvedTarget,
-                style = scriptStyle,
+            val formatted = OfflineTranslationGlossary.refineTranslation(
+                sourceText = normalizedInput,
+                rawTranslated = rawTranslated,
+                sourceCode = resolvedSource,
+                targetCode = resolvedTarget,
+                scriptStyle = scriptStyle,
             )
             TranslationOutcome(
                 translatedText = formatted,

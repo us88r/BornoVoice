@@ -49,6 +49,7 @@ import com.offlinevoice.core.keyboard.PhoneticEngine
 import com.offlinevoice.core.keyboard.PredictionCandidate
 import com.offlinevoice.core.keyboard.SmartBackspacePolicy
 import com.offlinevoice.core.keyboard.SmartEnterAction
+import com.offlinevoice.core.keyboard.SmartSuggestionReplacer
 import com.offlinevoice.core.keyboard.SmartEnterSpec
 import com.offlinevoice.core.keyboard.SuggestionCaseMode
 import com.offlinevoice.core.keyboard.TextPredictionEngine
@@ -738,6 +739,9 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         candidatesEnd: Int
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
+        if (newSelStart == 0 && newSelEnd == 0 && oldSelStart > 0 && composingBuffer.isEmpty()) {
+            shadowCurrentWord.clear()
+        }
         if (::suggestionBarContainer.isInitialized) {
             refreshSuggestionsUI()
         }
@@ -2335,9 +2339,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             suggestionGridOverlay.visibility = View.GONE
         }
 
+        val info = currentInputEditorInfo
+        val isTerminalOrNull = SmartEnterAction.isTerminalPackage(info?.packageName) ||
+            (info?.inputType ?: 0) == android.text.InputType.TYPE_NULL
+
         val (extractedWord, _) = extractWordContextBeforeCursor()
         val hasComposing = composingBuffer.isNotEmpty()
-        val partialWord = if (hasComposing) composingBuffer.toString() else extractedWord
+        val composingText = if (hasComposing) composingBuffer.toString() else ""
+        val partialWord = if (hasComposing) composingText else extractedWord.ifEmpty { shadowCurrentWord.toString() }
         val caseMode = resolveActiveSuggestionCaseMode(partialWord)
         val word = if (hasComposing && rawWord == partialWord) {
             rawWord
@@ -2347,28 +2356,28 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         // Read surrounding text BEFORE starting the batch edit so we never trigger a
         // mid-mutation IPC flush in editors like the Gemini chat bar or Compose fields.
-        val exactBeforePartial = if (!hasComposing && partialWord.isNotEmpty()) {
-            ic.getTextBeforeCursor(partialWord.length, 0)?.toString().orEmpty()
+        val textBeforePartial = if (!hasComposing && partialWord.isNotEmpty()) {
+            runCatching { ic.getTextBeforeCursor(partialWord.length, 0)?.toString() }.getOrNull()
         } else {
-            ""
+            null
         }
-        val shouldDeletePartial = !hasComposing &&
-            partialWord.isNotEmpty() &&
-            exactBeforePartial == partialWord
+        val charBeforeEmpty = if (!hasComposing && partialWord.isEmpty()) {
+            runCatching { ic.getTextBeforeCursor(1, 0)?.toString() }.getOrNull()
+        } else {
+            null
+        }
 
-        val leadingSpace = if (!hasComposing && partialWord.isEmpty()) {
-            val charBefore = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
-            if (charBefore.isNotEmpty() &&
-                !isMaskedOrRestrictedText(charBefore) &&
-                isTokenChar(charBefore.last())
-            ) {
-                " "
-            } else {
-                ""
-            }
-        } else {
-            ""
-        }
+        val replacePlan = SmartSuggestionReplacer.plan(
+            word = word,
+            hasComposing = hasComposing,
+            composingText = composingText,
+            extractedWord = extractedWord,
+            shadowWord = shadowCurrentWord.toString(),
+            textBeforePartial = textBeforePartial,
+            charBeforeEmpty = charBeforeEmpty,
+            isTerminalOrNull = isTerminalOrNull,
+            appendSpace = true,
+        )
 
         val multiBoxDigits = if (isCurrentFieldNumericOrOtp()) {
             OtpDetector.extractMultiBoxDigits(word, allowFullSentenceOtp = false)
@@ -2378,12 +2387,20 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         if (multiBoxDigits != null) {
             ic.beginBatchEdit()
             try {
-                if (hasComposing) {
+                if (replacePlan.replaceViaComposing) {
                     composingBuffer.clear()
                     ic.setComposingText("", 1)
                     ic.finishComposingText()
-                } else if (shouldDeletePartial) {
-                    ic.deleteSurroundingText(partialWord.length, 0)
+                } else if (replacePlan.deleteLength > 0) {
+                    if (hasComposing) {
+                        composingBuffer.clear()
+                        ic.finishComposingText()
+                    }
+                    deleteExactCharsBeforeCursor(
+                        ic = ic,
+                        count = replacePlan.deleteLength,
+                        useRawDeleteKeys = replacePlan.useRawDeleteKeys,
+                    )
                     ic.finishComposingText()
                 }
             } finally {
@@ -2399,14 +2416,22 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
         ic.beginBatchEdit()
         try {
-            if (hasComposing) {
+            if (replacePlan.replaceViaComposing) {
                 composingBuffer.clear()
-                ic.commitText("$word ", 1)
+                ic.commitText(replacePlan.commitText, 1)
             } else {
-                if (shouldDeletePartial) {
-                    ic.deleteSurroundingText(partialWord.length, 0)
+                if (hasComposing) {
+                    composingBuffer.clear()
+                    ic.finishComposingText()
                 }
-                ic.commitText("$leadingSpace$word ", 1)
+                if (replacePlan.deleteLength > 0) {
+                    deleteExactCharsBeforeCursor(
+                        ic = ic,
+                        count = replacePlan.deleteLength,
+                        useRawDeleteKeys = replacePlan.useRawDeleteKeys,
+                    )
+                }
+                ic.commitText(replacePlan.commitText, 1)
             }
             ic.finishComposingText()
         } finally {
@@ -2427,6 +2452,22 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
         updateAutoShiftAfterEdit()
         refreshSuggestionsUI()
+    }
+
+    private fun deleteExactCharsBeforeCursor(
+        ic: android.view.inputmethod.InputConnection,
+        count: Int,
+        useRawDeleteKeys: Boolean,
+    ) {
+        if (count <= 0) return
+        if (useRawDeleteKeys) {
+            repeat(count) { dispatchBackspaceKeyEvents(ic) }
+            return
+        }
+        val deleted = runCatching { ic.deleteSurroundingText(count, 0) }.getOrDefault(false)
+        if (!deleted) {
+            repeat(count) { dispatchRawKeyEvent(ic, KeyEvent.KEYCODE_DEL) }
+        }
     }
 
     private fun refreshSuggestionsUI() {

@@ -73,7 +73,7 @@ object TransliterationEngine {
         val scriptDetected = detectScriptLanguageHint(text)
         val target = when {
             scriptDetected == "bn" || effectiveCode == "bn" -> convertIndic(text, BENGALI_TABLE)
-            scriptDetected == "hi" || effectiveCode == "hi" || effectiveCode == "mr" -> convertIndic(text, DEVANAGARI_TABLE)
+            scriptDetected == "hi" || effectiveCode == "hi" || effectiveCode == "mr" -> convertDevanagariNaturalHinglish(text)
             scriptDetected == "gu" || effectiveCode == "gu" -> convertIndic(text, GUJARATI_TABLE)
             scriptDetected == "ta" || effectiveCode == "ta" -> convertIndic(text, TAMIL_TABLE)
             scriptDetected == "te" || effectiveCode == "te" -> convertIndic(text, TELUGU_TABLE)
@@ -112,6 +112,35 @@ object TransliterationEngine {
         val inherentVowel: String,
         val extras: Map<Char, String>,
     )
+
+    private fun convertDevanagariNaturalHinglish(rawText: String): String {
+        val sb = StringBuilder(rawText.length * 2)
+        var i = 0
+        while (i < rawText.length) {
+            if (rawText[i].isWhitespace()) {
+                sb.append(rawText[i])
+                i++
+                continue
+            }
+            var end = i
+            while (end < rawText.length && !rawText[end].isWhitespace()) end++
+            val token = rawText.substring(i, end)
+            val core = token.trim(',', '.', '!', '?', ';', ':', '।', '॥', '"', '\'', '(', ')')
+            if (core.isEmpty()) {
+                sb.append(token)
+            } else {
+                val startIdx = token.indexOf(core)
+                val prefix = token.substring(0, startIdx)
+                val suffix = token.substring(startIdx + core.length)
+                val override = HINGLISH_WORD_OVERRIDES[core]
+                val mapped = override ?: convertIndic(core, DEVANAGARI_TABLE)
+                val cleanSuffix = suffix.replace('।', '.').replace('॥', '.')
+                sb.append(prefix).append(mapped).append(cleanSuffix)
+            }
+            i = end
+        }
+        return sb.toString()
+    }
 
     private fun convertIndic(rawText: String, table: IndicTable): String {
         val text = rawText
@@ -347,6 +376,148 @@ object TransliterationEngine {
             '०' to "0", '१' to "1", '२' to "2", '३' to "3", '४' to "4",
             '५' to "5", '६' to "6", '७' to "7", '८' to "8", '९' to "9",
         ),
+    )
+
+    // Natural conversational Hinglish spellings so Devanagari sentences don't get extra medial schwas
+    // (e.g., करना -> "karna" instead of "karana", काम -> "kaam", चाहता हूँ -> "chahta hoon", नौकरी -> "naukri").
+    private val HINGLISH_WORD_OVERRIDES: Map<String, String> = mapOf(
+        "मैं" to "main",
+        "में" to "mein",
+        "हूँ" to "hoon",
+        "हूं" to "hoon",
+        "हैं" to "hain",
+        "है" to "hai",
+        "हो" to "ho",
+        "एक" to "ek",
+        "दो" to "do",
+        "तीन" to "teen",
+        "चार" to "char",
+        "पाँच" to "paanch",
+        "पांच" to "paanch",
+        "काम" to "kaam",
+        "नाम" to "naam",
+        "बात" to "baat",
+        "रात" to "raat",
+        "साथ" to "saath",
+        "पास" to "paas",
+        "आप" to "aap",
+        "आज" to "aaj",
+        "कल" to "kal",
+        "घर" to "ghar",
+        "पानी" to "paani",
+        "नौकरी" to "naukri",
+        "करना" to "karna",
+        "करता" to "karta",
+        "करती" to "karti",
+        "करते" to "karte",
+        "करो" to "karo",
+        "किया" to "kiya",
+        "चाहता" to "chahta",
+        "चाहती" to "chahti",
+        "चाहते" to "chahte",
+        "चाहूँगा" to "chahunga",
+        "चाहूंगा" to "chahunga",
+        "चाहूँगी" to "chahungi",
+        "चाहूंगी" to "chahungi",
+        "जाना" to "jana",
+        "खाना" to "khana",
+        "आना" to "aana",
+        "देना" to "dena",
+        "लेना" to "lena",
+        "होना" to "hona",
+        "रहना" to "rahna",
+        "रखना" to "rakhna",
+        "चलना" to "chalna",
+        "देखना" to "dekhna",
+        "सुनना" to "sunna",
+        "बोलना" to "bolna",
+        "पढ़ना" to "padhna",
+        "लिखना" to "likhna",
+        "सीखना" to "sikhna",
+        "जानना" to "janna",
+        "मिलना" to "milna",
+        "कहना" to "kahna",
+        "समझना" to "samajhna",
+        "पूछना" to "puchna",
+        "बताना" to "batana",
+        "बनाना" to "banana",
+        "खोलना" to "kholna",
+        "सकता" to "sakta",
+        "सकती" to "sakti",
+        "सकते" to "sakte",
+        "लगता" to "lagta",
+        "लगती" to "lagti",
+        "लगते" to "lagte",
+        "हमारा" to "hamara",
+        "तुम्हारा" to "tumhara",
+        "मेरा" to "mera",
+        "मेरी" to "meri",
+        "मेरे" to "mere",
+        "अपना" to "apna",
+        "अपनी" to "apni",
+        "अपने" to "apne",
+        "कितना" to "kitna",
+        "कितनी" to "kitni",
+        "कितने" to "kitne",
+        "अच्छा" to "accha",
+        "अच्छी" to "acchi",
+        "अच्छे" to "acche",
+        "ठीक" to "theek",
+        "बहुत" to "bahut",
+        "धन्यवाद" to "dhanyawad",
+        "शुक्रिया" to "shukriya",
+        "नमस्ते" to "namaste",
+        "नमस्कार" to "namaskar",
+        "दोस्त" to "dost",
+        "प्यार" to "pyar",
+        "मदद" to "madad",
+        "समझ" to "samajh",
+        "समय" to "samay",
+        "शहर" to "shehar",
+        "दुनिया" to "duniya",
+        "किताब" to "kitab",
+        "पैसा" to "paisa",
+        "रास्ता" to "rasta",
+        "भाषा" to "bhasha",
+        "सुबह" to "subah",
+        "शाम" to "shaam",
+        "हाँ" to "haan",
+        "नहीं" to "nahi",
+        "कहाँ" to "kahan",
+        "यहाँ" to "yahan",
+        "वहाँ" to "wahan",
+        "क्यों" to "kyun",
+        "क्योंकि" to "kyunki",
+        "कैसे" to "kaise",
+        "कैसा" to "kaisa",
+        "अभी" to "abhi",
+        "फिर" to "phir",
+        "कुछ" to "kuch",
+        "कोई" to "koi",
+        "सब" to "sab",
+        "लेकिन" to "lekin",
+        "अगर" to "agar",
+        "और" to "aur",
+        "भी" to "bhi",
+        "मुझे" to "mujhe",
+        "तुम्हें" to "tumhe",
+        "आपको" to "aapko",
+        "कृपया" to "kripya",
+        "माफ़" to "maaf",
+        "ज़रूरी" to "zaroori",
+        "आसान" to "aasaan",
+        "मुश्किल" to "mushkil",
+        "बड़ा" to "bada",
+        "छोटा" to "chhota",
+        "नया" to "naya",
+        "पुराना" to "purana",
+        "खुश" to "khush",
+        "खुशी" to "khushi",
+        "चाय" to "chai",
+        "दुकान" to "dukaan",
+        "बाज़ार" to "bazar",
+        "स्कूल" to "school",
+        "ऑफ़िस" to "office",
     )
 
     private val GUJARATI_TABLE = IndicTable(
