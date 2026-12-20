@@ -2083,6 +2083,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 }
                 flushTranslatePhoneticToken()
                 translateInputBuffer.append(textToPaste)
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    if (::keyboardCanvasView.isInitialized) {
+                        keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                    }
+                }
                 refreshTranslateBarUi()
                 scheduleLiveTranslation(immediate = true)
             }
@@ -3356,6 +3362,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             clearTranslateBuffer(clearHostComposing = true)
         }
         isTranslateModeActive = false
+        activeBanglaConsonant = null
         translateStatusMessage = null
         if (activePanel == ActivePanel.TRANSLATE_SOURCE_PICKER ||
             activePanel == ActivePanel.TRANSLATE_TARGET_PICKER ||
@@ -3409,9 +3416,23 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                     flushTranslatePhoneticToken()
                     translateInputBuffer.append(out)
                 }
-                if (currentLayer == KeyboardLayer.SHIFT) {
+                val shiftReleased = currentLayer == KeyboardLayer.SHIFT
+                if (shiftReleased) {
                     currentLayer = KeyboardLayer.NORMAL
-                    keyboardCanvasView.applyState(currentSettings, currentLayer)
+                }
+                val isBanglaDirectTyping = currentSettings.activeLanguage == KeyboardLanguageId.BN_PROBHAT &&
+                    currentLayer != KeyboardLayer.NUMBER_PAD &&
+                    currentLayer != KeyboardLayer.SYMBOLS_1 &&
+                    currentLayer != KeyboardLayer.SYMBOLS_2
+                val nextConsonant = if (isBanglaDirectTyping && KeyboardLayoutProvider.isBanglaConsonant(out)) {
+                    out
+                } else {
+                    null
+                }
+                val shouldRedrawKeyboard = shiftReleased || nextConsonant != activeBanglaConsonant
+                activeBanglaConsonant = nextConsonant
+                if (shouldRedrawKeyboard && ::keyboardCanvasView.isInitialized) {
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, activeBanglaConsonant)
                 }
                 refreshTranslateBarUi()
                 scheduleLiveTranslation()
@@ -3436,6 +3457,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 }
                 flushTranslatePhoneticToken()
                 translateInputBuffer.append(' ')
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
                 refreshTranslateBarUi()
                 scheduleLiveTranslation()
                 true
@@ -3443,6 +3468,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             KeyAction.Backspace -> {
                 if (isTranslateVoiceListening) {
                     stopTranslateVoiceIfActive(flushPartial = true)
+                }
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
                 }
                 if (translatePhoneticToken.isNotEmpty()) {
                     translatePhoneticToken.deleteCharAt(translatePhoneticToken.length - 1)
@@ -3460,6 +3489,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             KeyAction.Enter -> {
                 stopTranslateVoiceIfActive(flushPartial = true)
                 flushTranslatePhoneticToken()
+                if (activeBanglaConsonant != null) {
+                    activeBanglaConsonant = null
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
                 val textNow = translateInputBuffer.toString().trim()
                 if (textNow.isEmpty()) {
                     return false
@@ -3473,6 +3506,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             KeyAction.Globe -> false
             KeyAction.Emoji -> {
                 flushTranslatePhoneticToken()
+                activeBanglaConsonant = null
                 togglePanel(ActivePanel.EMOJI)
                 true
             }
@@ -3488,6 +3522,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         translateLastOutput = ""
         translateLastSourceForOutput = ""
         translateStatusMessage = null
+        if (activeBanglaConsonant != null) {
+            activeBanglaConsonant = null
+            if (::keyboardCanvasView.isInitialized) {
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+            }
+        }
         if (clearHostComposing && translateHasComposing) {
             currentInputConnection?.setComposingText("", 1)
             currentInputConnection?.finishComposingText()
@@ -3523,6 +3563,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             translateLastOutput = ""
             translateLastSourceForOutput = ""
             translateStatusMessage = "Committed"
+            if (activeBanglaConsonant != null) {
+                activeBanglaConsonant = null
+                if (::keyboardCanvasView.isInitialized) {
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
+            }
             refreshTranslateBarUi()
             return
         }
@@ -3553,6 +3599,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             translateLastOutput = ""
             translateLastSourceForOutput = ""
             translateStatusMessage = outcome.errorMessage
+            if (activeBanglaConsonant != null) {
+                activeBanglaConsonant = null
+                if (::keyboardCanvasView.isInitialized) {
+                    keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                }
+            }
             refreshTranslateBarUi()
         }
     }

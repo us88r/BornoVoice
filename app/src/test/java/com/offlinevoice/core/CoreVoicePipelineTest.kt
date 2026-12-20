@@ -1092,9 +1092,24 @@ class CoreVoicePipelineTest {
 
         // Consonant helper accurately distinguishes consonants from vowels/modifiers
         assertTrue(KeyboardLayoutProvider.isBanglaConsonant("ক"))
+        assertTrue(KeyboardLayoutProvider.isBanglaConsonant("ম"))
+        assertTrue(KeyboardLayoutProvider.isBanglaConsonant("র"))
         assertTrue(KeyboardLayoutProvider.isBanglaConsonant("ড়"))
         assertFalse(KeyboardLayoutProvider.isBanglaConsonant("অ"))
         assertFalse(KeyboardLayoutProvider.isBanglaConsonant("্"))
+
+        val maMatraRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.BN_PROBHAT,
+            layer = KeyboardLayer.NORMAL,
+            showNumberRow = false,
+            activeBanglaConsonant = "ম"
+        )
+        assertEquals(
+            listOf("ম", "মা", "মি", "মী", "মু", "মূ", "মে", "মৈ", "মো", "মৌ"),
+            maMatraRows[0].map { it.label }
+        )
+        assertEquals("মৃ", maMatraRows[4][7].label)
+        assertEquals(KeyAction.BanglaMatra("ম", "া"), maMatraRows[0][1].action)
     }
 
     @Test
