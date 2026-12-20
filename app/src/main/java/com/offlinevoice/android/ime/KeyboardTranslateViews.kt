@@ -3,16 +3,22 @@ package com.offlinevoice.android.ime
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
+import android.view.animation.AlphaAnimation
+import android.view.animation.Animation
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import com.example.R
+import com.offlinevoice.core.keyboard.KeyboardLanguageId
 import com.offlinevoice.core.keyboard.KeyboardThemeSpec
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.TranslationLangOption
@@ -31,7 +37,10 @@ object KeyboardTranslateViews {
         val swapBtn: TextView,
         val targetLangBtn: TextView,
         val scriptToggleBtn: TextView,
+        val inputBox: LinearLayout,
+        val inputScroll: HorizontalScrollView,
         val inputFieldText: TextView,
+        val cursorView: View,
         val statusText: TextView,
         val micBtn: ImageView,
         val clearBtn: TextView,
@@ -45,6 +54,7 @@ object KeyboardTranslateViews {
         onSwapLangs: () -> Unit,
         onPickTargetLang: () -> Unit,
         onPickScriptStyle: () -> Unit,
+        onLongPressInput: (View) -> Unit,
         onToggleMic: () -> Unit,
         onClearBuffer: () -> Unit,
         onCommitBuffer: () -> Unit,
@@ -152,26 +162,83 @@ object KeyboardTranslateViews {
         val inputBox = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
+            isLongClickable = true
+            isClickable = true
             setPadding(dp(10), dp(3), dp(8), dp(3))
             layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(4) }
+            setOnLongClickListener {
+                onLongPressInput(this)
+                true
+            }
+        }
+
+        val inputScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = false
+            isLongClickable = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            setOnLongClickListener {
+                onLongPressInput(inputBox)
+                true
+            }
+        }
+
+        val inputLineRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isLongClickable = true
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            setOnLongClickListener {
+                onLongPressInput(inputBox)
+                true
+            }
         }
 
         val inputFieldText = TextView(context).apply {
             text = "Type here to translate…"
             maxLines = 1
-            ellipsize = TextUtils.TruncateAt.START
+            isSingleLine = true
+            includeFontPadding = false
+            setPadding(0, 0, 0, 0)
+            isLongClickable = true
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setOnLongClickListener {
+                onLongPressInput(inputBox)
+                true
+            }
         }
+
+        val cursorView = View(context).apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                dp(2).coerceAtLeast(2),
+                dp(15),
+            ).apply {
+                gravity = Gravity.CENTER_VERTICAL
+            }
+        }
+
+        inputLineRow.addView(inputFieldText)
+        inputLineRow.addView(cursorView)
+        inputScroll.addView(inputLineRow)
 
         val statusText = TextView(context).apply {
             text = ""
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             visibility = View.GONE
+            includeFontPadding = false
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
         }
 
-        inputBox.addView(inputFieldText)
+        inputBox.addView(inputScroll)
         inputBox.addView(statusText)
 
         val micBtn = ImageView(context).apply {
@@ -218,7 +285,10 @@ object KeyboardTranslateViews {
             swapBtn = swapBtn,
             targetLangBtn = targetLangBtn,
             scriptToggleBtn = scriptToggleBtn,
+            inputBox = inputBox,
+            inputScroll = inputScroll,
             inputFieldText = inputFieldText,
+            cursorView = cursorView,
             statusText = statusText,
             micBtn = micBtn,
             clearBtn = clearBtn,
@@ -277,8 +347,8 @@ object KeyboardTranslateViews {
         )
         holder.scriptToggleBtn.setTextColor(if (isRomanized) onAccent else keyText)
 
-        val inputParent = holder.inputFieldText.parent as View
-        inputParent.background = rounded(context, keyBg, 10f, if (isVoiceListening) listeningRed else accent)
+        holder.inputBox.background = rounded(context, keyBg, 10f, if (isVoiceListening) listeningRed else accent)
+        holder.cursorView.setBackgroundColor(accent)
         if (inputBuffer.isEmpty()) {
             holder.inputFieldText.text = if (isVoiceListening) {
                 "Speak now (${srcOpt.displayName})…"
@@ -286,9 +356,24 @@ object KeyboardTranslateViews {
                 "Type here to translate (${srcOpt.shortCode} → ${tgtOpt.shortCode})…"
             }
             holder.inputFieldText.setTextColor(if (isVoiceListening) accent else subText)
+            holder.cursorView.clearAnimation()
+            holder.cursorView.visibility = View.GONE
         } else {
-            holder.inputFieldText.text = "$inputBuffer│"
+            holder.inputFieldText.text = inputBuffer
             holder.inputFieldText.setTextColor(keyText)
+            holder.cursorView.visibility = View.VISIBLE
+            if (holder.cursorView.animation == null) {
+                holder.cursorView.startAnimation(
+                    AlphaAnimation(1f, 0f).apply {
+                        duration = 520L
+                        repeatMode = Animation.REVERSE
+                        repeatCount = Animation.INFINITE
+                    }
+                )
+            }
+            holder.inputScroll.post {
+                holder.inputScroll.fullScroll(View.FOCUS_RIGHT)
+            }
         }
 
         if (isVoiceListening) {
@@ -640,6 +725,226 @@ object KeyboardTranslateViews {
 
         root.addView(cardsRow)
         return root
+    }
+
+    /**
+     * Compact themed Paste popup anchored right above the Translate input box.
+     */
+    fun showPastePopup(
+        anchor: View,
+        context: Context,
+        theme: KeyboardThemeSpec,
+        clipPreview: String?,
+        onPaste: () -> Unit,
+    ): PopupWindow? {
+        if (anchor.windowToken == null) return null
+        val dp = { v: Int -> dp(context, v) }
+        val accent = theme.accent.toInt()
+        val keyBg = theme.keyBg.toInt()
+        val keyText = theme.keyText.toInt()
+        val subText = theme.keySubText.toInt()
+        val hasClip = !clipPreview.isNullOrEmpty()
+
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(context, keyBg, 12f, accent)
+            elevation = dp(8).toFloat()
+        }
+
+        val pasteLabel = TextView(context).apply {
+            text = if (hasClip) "Paste" else "Clipboard empty"
+            setTextColor(if (hasClip) accent else subText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 0, if (hasClip) dp(8) else 0, 0)
+        }
+        container.addView(pasteLabel)
+
+        if (hasClip) {
+            val preview = clipPreview!!.replace('\n', ' ').trim()
+            val snippet = if (preview.length > 26) preview.take(26) + "…" else preview
+            container.addView(
+                TextView(context).apply {
+                    text = snippet
+                    setTextColor(keyText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+            )
+        }
+
+        container.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val popup = PopupWindow(
+            container,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            false,
+        ).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            isTouchable = true
+            elevation = dp(8).toFloat()
+        }
+
+        container.setOnClickListener {
+            popup.dismiss()
+            if (hasClip) onPaste()
+        }
+
+        val loc = IntArray(2)
+        anchor.getLocationInWindow(loc)
+        val xPos = loc[0].coerceAtLeast(dp(8))
+        val yPos = (loc[1] - container.measuredHeight - dp(6)).coerceAtLeast(0)
+        popup.showAtLocation(anchor, Gravity.NO_GRAVITY, xPos, yPos)
+        return popup
+    }
+
+    /**
+     * Clean themed language picker popup anchored to the keyboard when long-pressing Spacebar.
+     * Displays ONLY the layouts toggled ON in Keyboard Settings -> Languages.
+     */
+    fun showSpacebarLanguagePopup(
+        anchor: View,
+        context: Context,
+        theme: KeyboardThemeSpec,
+        enabledLanguages: List<KeyboardLanguageId>,
+        activeLanguage: KeyboardLanguageId,
+        onSelect: (KeyboardLanguageId) -> Unit,
+    ): PopupWindow? {
+        if (anchor.windowToken == null || enabledLanguages.isEmpty()) return null
+        val dp = { v: Int -> dp(context, v) }
+        val accent = theme.accent.toInt()
+        val keyBg = theme.keyBg.toInt()
+        val funcBg = theme.functionalKeyBg.toInt()
+        val keyText = theme.keyText.toInt()
+        val subText = theme.keySubText.toInt()
+        val onAccent = contrastText(accent)
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = rounded(context, theme.bgEnd.toInt(), 16f, accent)
+            elevation = dp(10).toFloat()
+        }
+
+        card.addView(
+            TextView(context).apply {
+                text = "Change language"
+                setTextColor(subText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(8), 0, dp(8), dp(6))
+            }
+        )
+
+        val popupWidth = (anchor.width * 0.78f).toInt().coerceIn(dp(220), dp(320))
+        val popup = PopupWindow(
+            card,
+            popupWidth,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            false,
+        ).apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+            isTouchable = true
+            elevation = dp(10).toFloat()
+        }
+
+        val listWrapper = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        enabledLanguages.forEachIndexed { idx, lang ->
+            val selected = lang == activeLanguage
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = rounded(
+                    context,
+                    if (selected) accent else keyBg,
+                    10f,
+                    if (selected) null else funcBg,
+                )
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    if (idx > 0) topMargin = dp(5)
+                }
+                setOnClickListener {
+                    popup.dismiss()
+                    onSelect(lang)
+                }
+            }
+
+            val labelCol = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            labelCol.addView(
+                TextView(context).apply {
+                    text = lang.nativeName
+                    setTextColor(if (selected) onAccent else keyText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                }
+            )
+            if (lang.displayName != lang.nativeName) {
+                labelCol.addView(
+                    TextView(context).apply {
+                        text = lang.displayName
+                        setTextColor(if (selected) onAccent else subText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                    }
+                )
+            }
+            row.addView(labelCol)
+            if (selected) {
+                row.addView(
+                    TextView(context).apply {
+                        text = "✓"
+                        setTextColor(onAccent)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                        typeface = Typeface.DEFAULT_BOLD
+                    }
+                )
+            }
+            listWrapper.addView(row)
+        }
+
+        val maxListHeight = dp(240)
+        if (enabledLanguages.size > 4) {
+            card.addView(
+                ScrollView(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        maxListHeight,
+                    )
+                    addView(listWrapper)
+                }
+            )
+        } else {
+            card.addView(listWrapper)
+        }
+
+        val loc = IntArray(2)
+        anchor.getLocationInWindow(loc)
+        val xPos = (loc[0] + (anchor.width - popupWidth) / 2).coerceAtLeast(dp(8))
+        card.measure(
+            View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val measuredH = card.measuredHeight
+        val yPos = (loc[1] + anchor.height - measuredH - dp(54)).coerceAtLeast(dp(8))
+        popup.showAtLocation(anchor, Gravity.NO_GRAVITY, xPos, yPos)
+        return popup
     }
 
     private fun rounded(

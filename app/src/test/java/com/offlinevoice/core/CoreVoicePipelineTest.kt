@@ -19,6 +19,7 @@ import com.offlinevoice.core.keyboard.KeyboardThemeCatalog
 import com.offlinevoice.core.keyboard.KeypressSoundCatalog
 import com.offlinevoice.core.keyboard.KeypressSoundCategory
 import com.offlinevoice.core.keyboard.OneHandedMode
+import com.offlinevoice.core.keyboard.OfflineTranslationGlossary
 import com.offlinevoice.core.keyboard.OtpDetector
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.PhoneticEngine
@@ -308,10 +309,8 @@ class CoreVoicePipelineTest {
         assertEquals(
             listOf(
                 KeyboardLanguageId.EN_QWERTY,
-                KeyboardLanguageId.BN_AVRO,
                 KeyboardLanguageId.BN_PROBHAT,
-                KeyboardLanguageId.HI_PHONETIC,
-                KeyboardLanguageId.ARABIC
+                KeyboardLanguageId.BN_AVRO
             ),
             defaults.enabledLanguages
         )
@@ -1156,5 +1155,84 @@ class CoreVoicePipelineTest {
             overrideLocaleTag = "hi-IN"
         )
         assertEquals("नमस्ते आप कैसे हैं", hindiFormatted)
+    }
+
+    @Test
+    fun globeKeyRemovedAndSpacebarDisplaysActiveLanguageAcrossLayouts() {
+        for (lang in KeyboardLanguageId.entries) {
+            val rows = KeyboardLayoutProvider.buildRows(
+                language = lang,
+                layer = KeyboardLayer.NORMAL,
+                showNumberRow = false
+            )
+            val bottomRow = rows.last()
+            assertFalse(
+                "Globe key should be removed for $lang",
+                bottomRow.any { it.action is KeyAction.Globe || it.label == "🌐" }
+            )
+            val spaceKey = bottomRow.firstOrNull { it.action is KeyAction.Space }
+            assertEquals("Spacebar should exist for $lang", true, spaceKey != null)
+            assertTrue("Spacebar label should not be blank for $lang", spaceKey!!.label.isNotBlank())
+        }
+    }
+
+    @Test
+    fun shiftedUrduLayoutHasNoDuplicateTextKeys() {
+        val shiftedRows = KeyboardLayoutProvider.buildRows(
+            language = KeyboardLanguageId.URDU,
+            layer = KeyboardLayer.SHIFT,
+            showNumberRow = false
+        )
+        val letterLabels = shiftedRows.take(3).flatten()
+            .filter { it.action is KeyAction.Text }
+            .map { it.label }
+        assertEquals(
+            "Shifted Urdu letter rows should not have duplicate keys",
+            letterLabels.size,
+            letterLabels.distinct().size
+        )
+    }
+
+    @Test
+    fun phoneticMatraJoiningAndConjunctsWorkAcrossLanguages() {
+        // Bangla Avro: ekti must join with i-kar as একটি, never এক্টি or একটই
+        assertEquals("একটি", PhoneticEngine.primaryConversion("ekti", KeyboardLanguageId.BN_AVRO))
+        assertEquals("একটি", PhoneticEngine.primaryConversion("Ekti", KeyboardLanguageId.BN_AVRO))
+        assertEquals("একটা", PhoneticEngine.primaryConversion("ekta", KeyboardLanguageId.BN_AVRO))
+        assertEquals("ডাক্তার", PhoneticEngine.primaryConversion("daktar", KeyboardLanguageId.BN_AVRO))
+        // ya-phala & ba-phala & ng+vowel matra attachment
+        assertEquals("ক্য", PhoneticEngine.transliterateBanglaAvro("ky"))
+        assertEquals("ত্ব", PhoneticEngine.transliterateBanglaAvro("tw"))
+        assertEquals("রাঙি", PhoneticEngine.transliterateBanglaAvro("rangi"))
+
+        // Hindi Phonetic: leading cap, conjuncts, and dictionary
+        assertEquals("नमस्ते", PhoneticEngine.primaryConversion("Namaste", KeyboardLanguageId.HI_PHONETIC))
+        assertEquals("एक", PhoneticEngine.primaryConversion("ek", KeyboardLanguageId.HI_PHONETIC))
+        assertEquals("प्रकाश", PhoneticEngine.primaryConversion("prakash", KeyboardLanguageId.HI_PHONETIC))
+        assertEquals("क्या", PhoneticEngine.primaryConversion("kya", KeyboardLanguageId.HI_PHONETIC))
+        assertEquals("कृष्ण", PhoneticEngine.primaryConversion("krishna", KeyboardLanguageId.HI_PHONETIC))
+        assertEquals("प्रम", PhoneticEngine.transliterateHindi("pram"))
+
+        // Japanese Romaji aliases
+        assertEquals("し", PhoneticEngine.transliterateRomajiToHiragana("si"))
+        assertEquals("ち", PhoneticEngine.transliterateRomajiToHiragana("ti"))
+        assertEquals("じゃ", PhoneticEngine.transliterateRomajiToHiragana("ja"))
+        assertEquals("こんにちは", PhoneticEngine.primaryConversion("konnichiwa", KeyboardLanguageId.JAPANESE))
+    }
+
+    @Test
+    fun offlineTranslationGlossaryHandlesBanglaAndBanglishToHindiAndHinglish() {
+        val (normText, normLang) = OfflineTranslationGlossary.normalizePhoneticSourceIfNeeded("ekti", "auto")
+        assertEquals("একটি", normText)
+        assertEquals("bn", normLang)
+
+        assertEquals("एक", OfflineTranslationGlossary.lookup("একটি", "hi", OutputScriptStyle.NATIVE))
+        assertEquals("ek", OfflineTranslationGlossary.lookup("একটি", "hi", OutputScriptStyle.ROMANIZED))
+        assertEquals("एक", OfflineTranslationGlossary.lookup("ekti", "hi", OutputScriptStyle.NATIVE))
+        assertEquals("ek", OfflineTranslationGlossary.lookup("ekti", "hi", OutputScriptStyle.ROMANIZED))
+        assertEquals("one", OfflineTranslationGlossary.lookup("একটি", "en", OutputScriptStyle.NATIVE))
+        assertEquals("अच्छा", OfflineTranslationGlossary.lookup("ভালো", "hi", OutputScriptStyle.NATIVE))
+        assertEquals("accha", OfflineTranslationGlossary.lookup("bhalo", "hi", OutputScriptStyle.ROMANIZED))
+        assertEquals("dhanyawad", OfflineTranslationGlossary.lookup("ধন্যবাদ", "hi", OutputScriptStyle.ROMANIZED))
     }
 }

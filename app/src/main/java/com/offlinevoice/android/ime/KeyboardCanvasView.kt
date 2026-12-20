@@ -54,6 +54,7 @@ class KeyboardCanvasView(
         fun onBackspaceWordSwipe()
         fun onSpacebarCursorDelta(delta: Int)
         fun onSpacebarLanguageSwipe(forward: Boolean)
+        fun onSpacebarLongPress()
         fun onKeyPressedFeedback(action: KeyAction)
     }
 
@@ -137,6 +138,12 @@ class KeyboardCanvasView(
             }
             is KeyAction.Backspace -> {
                 handler.post(backspaceRepeatRunnable)
+            }
+            is KeyAction.Space -> {
+                longPressTriggered = true
+                listener.onKeyPressedFeedback(action)
+                listener.onSpacebarLongPress()
+                invalidate()
             }
             else -> Unit
         }
@@ -718,19 +725,9 @@ class KeyboardCanvasView(
                     return true
                 }
 
-                // Spacebar slide cursor control OR swipe language switch
+                // Spacebar swipe left/right cycles enabled languages smoothly
                 if (key.spec.action is KeyAction.Space) {
-                    val dxFromLast = x - lastGestureX
-                    val stepThreshold = dp(18f)
-                    if (settings.spacebarCursorControl && abs(dxFromLast) >= stepThreshold) {
-                        val steps = (dxFromLast / stepThreshold).toInt()
-                        if (steps != 0) {
-                            gestureConsumed = true
-                            handler.removeCallbacks(longPressRunnable)
-                            lastGestureX = x
-                            listener.onSpacebarCursorDelta(steps)
-                        }
-                    } else if (!settings.spacebarCursorControl && !gestureConsumed && abs(x - downX) > dp(46f)) {
+                    if (!gestureConsumed && !longPressTriggered && abs(x - downX) > dp(38f)) {
                         gestureConsumed = true
                         handler.removeCallbacks(longPressRunnable)
                         listener.onSpacebarLanguageSwipe(forward = x > downX)

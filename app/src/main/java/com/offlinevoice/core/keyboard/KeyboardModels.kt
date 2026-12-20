@@ -28,10 +28,8 @@ enum class KeyboardLanguageId(
     companion object {
         val defaultEnabled: List<KeyboardLanguageId> = listOf(
             EN_QWERTY,
-            BN_AVRO,
             BN_PROBHAT,
-            HI_PHONETIC,
-            ARABIC
+            BN_AVRO
         )
 
         fun fromNameOrDefault(name: String?): KeyboardLanguageId {

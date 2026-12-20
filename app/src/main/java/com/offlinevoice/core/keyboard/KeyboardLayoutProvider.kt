@@ -365,9 +365,9 @@ object KeyboardLayoutProvider {
                 buildThirdRowWithShiftAndBackspace(r3.map { directKey(it) }, false)
             )
         } else {
-            val r1 = listOf("ض", "ص", "غ", "ڑ", "ٹ", "ث", "ئ", "ئ", "ھ", "ژ")
-            val r2 = listOf("آ", "ش", "ڈ", "ذ", "غ", "خ", "ض", "خ", "ں")
-            val r3 = listOf("ذ", "ژ", "ث", "ظ", "ب", "ں", "؟")
+            val r1 = listOf("ض", "ص", "غ", "ڑ", "ٹ", "ث", "أ", "إ", "ھ", "آ")
+            val r2 = listOf("ؤ", "ژ", "ڈ", "ذ", "ۂ", "خ", "ں", "ئ", "؟")
+            val r3 = listOf("ظ", "ط", "ء", "ۃ", "ٰ", "ْ", "ّ")
             listOf(
                 r1.map { directKey(it) },
                 r2.map { directKey(it) },
@@ -516,10 +516,14 @@ object KeyboardLayoutProvider {
         }
         val period = language.periodChar
         val comma = if (language == KeyboardLanguageId.ARABIC || language == KeyboardLanguageId.URDU) "،" else ","
-        val spaceLabel = if (isBanglaDirect) "বাংলা" else language.nativeName
+        val spaceLabel = when {
+            isBanglaDirect -> "বাংলা"
+            language == KeyboardLanguageId.BN_AVRO -> "বাংলা Avro"
+            else -> language.nativeName
+        }
 
-        // Distribute freed weight cleanly to Spacebar if Comma or Period key is hidden in Preferences
-        var spaceWeight = 3.55f
+        // Distribute freed Globe weight (1.0f) plus any hidden Comma/Period key weight cleanly to Spacebar
+        var spaceWeight = 4.55f
         if (!showCommaKey) spaceWeight += 0.9f
         if (!showPeriodKey) spaceWeight += 0.95f
 
@@ -536,7 +540,6 @@ object KeyboardLayoutProvider {
                     )
                 )
             }
-            add(KeySpec(label = "🌐", action = KeyAction.Globe, weight = 1.0f, isFunctional = true))
             if (!isBanglaDirect && showCommaKey) {
                 add(
                     KeySpec(

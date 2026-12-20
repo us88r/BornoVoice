@@ -113,7 +113,20 @@ object TransliterationEngine {
         val extras: Map<Char, String>,
     )
 
-    private fun convertIndic(text: String, table: IndicTable): String {
+    private fun convertIndic(rawText: String, table: IndicTable): String {
+        val text = rawText
+            // Bengali decomposed nukta characters -> precomposed equivalents
+            .replace("ড\u09BC", "ড়")
+            .replace("ঢ\u09BC", "ঢ়")
+            .replace("য\u09BC", "য়")
+            // Devanagari decomposed nukta characters -> precomposed equivalents
+            .replace("क\u093C", "\u0958")
+            .replace("ख\u093C", "\u0959")
+            .replace("ग\u093C", "\u095A")
+            .replace("ज\u093C", "\u095B")
+            .replace("ड\u093C", "\u095C")
+            .replace("ढ\u093C", "\u095D")
+            .replace("फ\u093C", "\u095E")
         val sb = StringBuilder(text.length * 2)
         var i = 0
         while (i < text.length) {
@@ -172,8 +185,11 @@ object TransliterationEngine {
     }
 
     private fun convertArabicUrdu(text: String): String {
-        val sb = StringBuilder(text.length * 2)
-        for (ch in text) {
+        val normalized = text
+            .replace("الله", "Allah")
+            .replace("ال", "al-")
+        val sb = StringBuilder(normalized.length * 2)
+        for (ch in normalized) {
             val mapped = ARABIC_URDU_MAP[ch]
             if (mapped != null) {
                 sb.append(mapped)
@@ -296,7 +312,7 @@ object TransliterationEngine {
         virama = '্',
         inherentVowel = "o",
         extras = mapOf(
-            'ং' to "ng", 'ঃ' to "h", 'ঁ' to "n",
+            'ং' to "ng", 'ঃ' to "h", 'ঁ' to "n", '়' to "",
             '।'.toChar() to ".", '৳' to "Tk",
             '০' to "0", '১' to "1", '২' to "2", '৩' to "3", '৪' to "4",
             '৫' to "5", '৬' to "6", '৭' to "7", '৮' to "8", '৯' to "9",

@@ -272,7 +272,7 @@ fun KeyboardLanguagesScreen(
         ) {
             SubScreenHeader(
                 title = "Languages",
-                subtitle = "${keyboardSettings.enabledLanguages.size} of ${KeyboardLanguageId.entries.size} layouts enabled · Switch anytime with 🌐",
+                subtitle = "${keyboardSettings.enabledLanguages.size} of ${KeyboardLanguageId.entries.size} layouts enabled · Swipe or hold Spacebar to switch",
                 onBack = onBack
             )
 
@@ -619,7 +619,7 @@ fun KeyboardPreferencesScreen(
             SettingsSectionCard(title = "Gestures & Layout") {
                 ToggleRow(
                     title = "Spacebar Cursor Control",
-                    subtitle = "Slide across Spacebar to move cursor (turn off for Spacebar language swipe)",
+                    subtitle = "Swipe Spacebar left/right to switch languages; hold Spacebar for language picker",
                     checked = keyboardSettings.spacebarCursorControl,
                     onCheckedChange = onSpacebarCursorChange,
                     tag = "setting_space_cursor"

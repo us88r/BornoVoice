@@ -266,6 +266,88 @@ object PhoneticEngine {
         "pani" to listOf("পানি"),
         "paani" to listOf("পানি"),
         "khabar" to listOf("খাবার"),
+        "ek" to listOf("এক"),
+        "ekti" to listOf("একটি", "একটী"),
+        "akti" to listOf("একটি"),
+        "ekta" to listOf("একটা"),
+        "akta" to listOf("একটা"),
+        "ekto" to listOf("একটা", "একটি"),
+        "eki" to listOf("একই"),
+        "ekoi" to listOf("একই"),
+        "ekdin" to listOf("একদিন"),
+        "ekbar" to listOf("একবার"),
+        "ekjon" to listOf("একজন"),
+        "ekshathe" to listOf("একসাথে"),
+        "ekmatro" to listOf("একমাত্র"),
+        "ektuku" to listOf("একটুকু"),
+        "duti" to listOf("দুটি", "দুটী"),
+        "duita" to listOf("দুইটা"),
+        "tinti" to listOf("তিনটি"),
+        "tinta" to listOf("তিনটা"),
+        "eta" to listOf("এটা"),
+        "eti" to listOf("এটি"),
+        "ota" to listOf("ওটা"),
+        "oti" to listOf("ওটি"),
+        "seta" to listOf("সেটা"),
+        "seti" to listOf("সেটি"),
+        "jeta" to listOf("যেটা"),
+        "jeti" to listOf("যেটি"),
+        "konta" to listOf("কোনটা"),
+        "konti" to listOf("কোনটি"),
+        "konota" to listOf("কোনোটা"),
+        "sotti" to listOf("সত্যি"),
+        "shotti" to listOf("সত্যি"),
+        "bolte" to listOf("বলতে"),
+        "thakte" to listOf("থাকতে"),
+        "dekhte" to listOf("দেখতে"),
+        "rakhte" to listOf("রাখতে"),
+        "hote" to listOf("হতে"),
+        "choto" to listOf("ছোটো", "ছোট"),
+        "boro" to listOf("বড়ো", "বড়"),
+        "koti" to listOf("কোটি"),
+        "thikana" to listOf("ঠিকানা"),
+        "daktar" to listOf("ডাক্তার"),
+        "mukti" to listOf("মুক্তি"),
+        "shokti" to listOf("শক্তি"),
+        "shakti" to listOf("শক্তি"),
+        "bhokti" to listOf("ভক্তি"),
+        "rokto" to listOf("রক্ত"),
+        "lokkho" to listOf("লক্ষ্য"),
+        "baktir" to listOf("ব্যক্তির"),
+        "prokash" to listOf("প্রকাশ"),
+        "proti" to listOf("প্রতি"),
+        "protidin" to listOf("প্রতিদিন"),
+        "somporke" to listOf("সম্পর্কে"),
+        "kothin" to listOf("কঠিন"),
+        "sohoj" to listOf("সহজ"),
+        "khushi" to listOf("খুশি", "খুশী"),
+        "dorkar" to listOf("দরকার"),
+        "sorkar" to listOf("সরকার"),
+        "shorkar" to listOf("সরকার"),
+        "bishes" to listOf("বিশেষ"),
+        "bishesh" to listOf("বিশেষ"),
+        "shikkha" to listOf("শিক্ষা"),
+        "shikhkha" to listOf("শিক্ষা"),
+        "bikkhato" to listOf("বিখ্যাত"),
+        "jibon" to listOf("জীবন"),
+        "jeebon" to listOf("জীবন"),
+        "prithibi" to listOf("পৃথিবী"),
+        "shomossa" to listOf("সমস্যা"),
+        "somossa" to listOf("সমস্যা"),
+        "uttor" to listOf("উত্তর"),
+        "proshno" to listOf("প্রশ্ন"),
+        "prosno" to listOf("প্রশ্ন"),
+        "shobdo" to listOf("শব্দ"),
+        "sobdo" to listOf("শব্দ"),
+        "bakko" to listOf("বাক্য"),
+        "golpo" to listOf("গল্প"),
+        "kobita" to listOf("কবিতা"),
+        "gaan" to listOf("গান"),
+        "gan" to listOf("গান"),
+        "boi" to listOf("বই"),
+        "shob" to listOf("সব"),
+        "korun" to listOf("করুন"),
+        "khabo" to listOf("খাবো", "খাব"),
         "bhat" to listOf("ভাত"),
         "bhai" to listOf("ভাই"),
         "vai" to listOf("ভাই"),
@@ -353,20 +435,21 @@ object PhoneticEngine {
     )
 
     // Real Bengali consonant clusters that should form যুক্তাক্ষর (virama ্ join),
-    // avoiding false joins like "l + p" inside "kotulpur" -> কোতুলপুর.
+    // avoiding false joins like "l + p" inside "kotulpur" -> কোতুলপুর
+    // or "k + t" inside "ekti" -> একটি (common Sanskrit kt words live in banglaDictionary).
     private val banglaValidConjuncts: Set<String> = setOf(
-        "kk", "kt", "kr", "kl", "kw", "ky", "km", "kn", "ksh",
+        "kk", "kr", "kl", "kw", "ky", "km", "kn", "ksh",
         "gr", "gl", "gn", "gy", "gd", "ghr",
         "ngk", "ngg", "nc", "nj",
-        "cc", "ch", "cr", "cy",
+        "cc", "cr", "cy",
         "jj", "jr", "jy", "jn",
         "tt", "tr", "tw", "ty", "tm", "tn", "tth",
-        "dd", "dr", "dw", "dy", "dm", "dn", "dg", "db", "dh", "ddh",
-        "nt", "nd", "nn", "nm", "ny", "nr", "nth", "ndh", "nT", "nD", "ns", "nk", "ng",
+        "dd", "dr", "dw", "dy", "dm", "dn", "dg", "db", "ddh",
+        "nt", "nd", "nn", "nm", "ny", "nr", "nth", "ndh", "nT", "nD", "ns", "nk",
         "pp", "pt", "pr", "pl", "py", "pn", "ps",
         "bb", "bd", "br", "bl", "by", "bj",
         "mm", "mp", "mb", "mr", "ml", "my", "mn", "ms", "mh",
-        "sk", "st", "sp", "sr", "sl", "sw", "sy", "sm", "sn", "sth", "sh",
+        "sk", "st", "sp", "sr", "sl", "sw", "sy", "sm", "sn", "sth",
         "ll", "ly", "lw",
         "hr", "hl", "hm", "hn", "hy", "hw",
         "bdh", "bhr", "phr", "khr", "thr", "dhr", "shr"
@@ -481,13 +564,21 @@ object PhoneticEngine {
             if (consMatch != null) {
                 val curKey = consMatch.first
                 val prevKey = prevConsKey
+                var isConjunct = false
                 if (prevKey != null && prevKey != "ng" && curKey != "ng") {
                     val pair = prevKey.lowercase() + curKey.lowercase()
                     if (pair in banglaValidConjuncts) {
                         sb.append('্')
+                        isConjunct = true
                     }
                 }
-                sb.append(consMatch.second)
+                // Use proper Bengali ya-phala (য) and ba-phala (ব) when forming conjuncts
+                val glyph = when {
+                    isConjunct && curKey.equals("y", ignoreCase = true) -> "য"
+                    isConjunct && curKey.equals("w", ignoreCase = true) -> "ব"
+                    else -> consMatch.second
+                }
+                sb.append(glyph)
                 prevConsKey = curKey
                 i += curKey.length
                 continue
@@ -500,7 +591,16 @@ object PhoneticEngine {
                 key.all { it.isLowerCase() } && text.startsWith(key, startIndex = i, ignoreCase = true)
             }
             if (vowelMatch != null) {
-                if (prevConsKey != null) {
+                if (prevConsKey == "ng") {
+                    // Convert anusvara (ং) to velar nasal (ঙ) before a vowel so the matra attaches properly
+                    if (sb.isNotEmpty() && sb.last() == 'ং') {
+                        sb.setCharAt(sb.length - 1, 'ঙ')
+                    }
+                    val vKey = vowelMatch.first
+                    if (!(vKey == "o" && i + 1 < text.length && !openSyllableOKar)) {
+                        sb.append(vowelMatch.second.second)
+                    }
+                } else if (prevConsKey != null) {
                     val vKey = vowelMatch.first
                     when {
                         vKey == "o" && i + 1 >= text.length -> sb.append('ো')
@@ -558,13 +658,114 @@ object PhoneticEngine {
         "haan" to listOf("हाँ"),
         "nahi" to listOf("नहीं"),
         "bahut" to listOf("बहुत"),
+        "bohot" to listOf("बहुत"),
         "dost" to listOf("दोस्त"),
         "pyaar" to listOf("प्यार"),
+        "pyar" to listOf("प्यार"),
         "ghar" to listOf("घर"),
-        "kaam" to listOf("काम")
+        "kaam" to listOf("काम"),
+        "naam" to listOf("नाम"),
+        "ek" to listOf("एक"),
+        "do" to listOf("दो"),
+        "teen" to listOf("तीन"),
+        "char" to listOf("चार"),
+        "paanch" to listOf("पाँच"),
+        "saat" to listOf("सात"),
+        "aath" to listOf("आठ"),
+        "nau" to listOf("नौ"),
+        "das" to listOf("दस"),
+        "prakash" to listOf("प्रकाश"),
+        "krishna" to listOf("कृष्ण"),
+        "shri" to listOf("श्री"),
+        "bhai" to listOf("भाई"),
+        "behan" to listOf("बहन"),
+        "maa" to listOf("माँ"),
+        "pita" to listOf("पिता"),
+        "beta" to listOf("बेटा"),
+        "beti" to listOf("बेटी"),
+        "mitra" to listOf("मित्र"),
+        "desh" to listOf("देश"),
+        "shehar" to listOf("शहर"),
+        "gaon" to listOf("गाँव"),
+        "paani" to listOf("पानी"),
+        "pani" to listOf("पानी"),
+        "khana" to listOf("खाना"),
+        "subah" to listOf("सुबह"),
+        "shaam" to listOf("शाम"),
+        "raat" to listOf("रात"),
+        "din" to listOf("दिन"),
+        "aaj" to listOf("आज"),
+        "kal" to listOf("कल"),
+        "abhi" to listOf("अभी"),
+        "yahan" to listOf("यहाँ"),
+        "wahan" to listOf("वहाँ"),
+        "jahan" to listOf("जहाँ"),
+        "kyunki" to listOf("क्योंकि"),
+        "lekin" to listOf("लेकिन"),
+        "phir" to listOf("फिर"),
+        "sab" to listOf("सब"),
+        "sabko" to listOf("सबको"),
+        "kuch" to listOf("कुछ"),
+        "koi" to listOf("कोई"),
+        "sundar" to listOf("सुंदर"),
+        "pyara" to listOf("प्यारा"),
+        "mubarak" to listOf("मुबारक"),
+        "swagat" to listOf("स्वागत"),
+        "dhanyavaad" to listOf("धन्यवाद"),
+        "alvida" to listOf("अलविदा"),
+        "salam" to listOf("सलाम"),
+        "ji" to listOf("जी"),
+        "han" to listOf("हाँ"),
+        "nahin" to listOf("नहीं"),
+        "karo" to listOf("करो"),
+        "karna" to listOf("करना"),
+        "karta" to listOf("करता"),
+        "karti" to listOf("करती"),
+        "raha" to listOf("रहा"),
+        "rahi" to listOf("रही"),
+        "rahe" to listOf("रहे"),
+        "gaya" to listOf("गया"),
+        "gayi" to listOf("गई"),
+        "gaye" to listOf("गए"),
+        "aaya" to listOf("आया"),
+        "aayi" to listOf("आई"),
+        "aaye" to listOf("आए"),
+        "bhi" to listOf("भी"),
+        "aur" to listOf("और"),
+        "agar" to listOf("अगर"),
+        "sirf" to listOf("सिर्फ़", "सिर्फ"),
+        "sach" to listOf("सच"),
+        "samay" to listOf("समय"),
+        "duniya" to listOf("दुनिया"),
+        "zindagi" to listOf("ज़िंदगी"),
+        "khushi" to listOf("खुशी"),
+        "shanti" to listOf("शांति"),
+        "shakti" to listOf("शक्ति"),
+        "bhakti" to listOf("भक्ति"),
+        "prem" to listOf("प्रेम"),
+        "dil" to listOf("दिल"),
+        "bazar" to listOf("बाज़ार"),
+        "paisa" to listOf("पैसा"),
+        "rupya" to listOf("रुपया"),
+        "kitab" to listOf("किताब"),
+        "rasta" to listOf("रास्ता"),
+        "bhasha" to listOf("भाषा"),
+        "samajh" to listOf("समझ"),
+        "madad" to listOf("मदद"),
+        "zaroori" to listOf("ज़रूरी"),
+        "aasaan" to listOf("आसान"),
+        "mushkil" to listOf("मुश्किल"),
+        "achha" to listOf("अच्छा"),
+        "bura" to listOf("बुरा"),
+        "bada" to listOf("बड़ा"),
+        "chhota" to listOf("छोटा"),
+        "naya" to listOf("नया"),
+        "purana" to listOf("पुराना")
     )
 
     private val hindiVowels = listOf(
+        "rri" to Pair("ऋ", "ृ"),
+        "ri" to Pair("ऋ", "ृ"),
         "aa" to Pair("आ", "ा"),
         "ee" to Pair("ई", "ी"),
         "ii" to Pair("ई", "ी"),
@@ -584,7 +785,9 @@ object PhoneticEngine {
 
     private val hindiConsonants = listOf(
         "ksh" to "क्ष",
+        "gya" to "ज्ञ",
         "chh" to "छ",
+        "ng" to "ं",
         "kh" to "ख",
         "gh" to "घ",
         "ch" to "च",
@@ -600,6 +803,8 @@ object PhoneticEngine {
         "T" to "ट",
         "D" to "ड",
         "N" to "ण",
+        "S" to "ष",
+        "R" to "ड़",
         "k" to "क",
         "g" to "ग",
         "c" to "च",
@@ -617,50 +822,115 @@ object PhoneticEngine {
         "r" to "र",
         "l" to "ल",
         "s" to "स",
-        "h" to "ह"
+        "h" to "ह",
+        "q" to "क़",
+        "z" to "ज़"
+    )
+
+    private val hindiValidConjuncts: Set<String> = setOf(
+        "kk", "kr", "kl", "ky", "kn", "km", "kt", "kw", "ksh",
+        "gr", "gl", "gy", "gn", "gd", "ghr",
+        "cc", "cr", "cy",
+        "jj", "jr", "jy", "jn",
+        "tt", "tr", "tw", "ty", "tm", "tn", "tth",
+        "dd", "dr", "dw", "dy", "dm", "dn", "dg", "db", "ddh",
+        "nt", "nd", "nn", "nm", "ny", "nr", "nth", "ndh", "nc", "nj", "ns", "nk",
+        "pp", "pt", "pr", "pl", "py", "pn", "ps",
+        "bb", "bd", "br", "bl", "by", "bj",
+        "mm", "mp", "mb", "mr", "ml", "my", "mn", "ms", "mh",
+        "sk", "st", "sp", "sr", "sl", "sw", "sy", "sm", "sn", "sth",
+        "ll", "ly", "lw",
+        "vr", "vy",
+        "hr", "hl", "hm", "hn", "hy", "hw",
+        "shr", "shy", "bhr", "phr", "khr", "thr", "dhr"
     )
 
     private fun suggestHindiPhonetic(raw: String): List<String> {
         val lower = raw.lowercase()
+        val normalized = normalizeInputForAvro(raw)
         val results = LinkedHashSet<String>()
         hindiDictionary[lower]?.let { results.addAll(it) }
-        results.add(transliterateHindi(raw))
+        results.add(transliterateHindi(normalized))
+        if (lower.length >= 2) {
+            hindiDictionary.entries
+                .asSequence()
+                .filter { it.key.startsWith(lower) && it.key != lower }
+                .take(6)
+                .forEach { entry -> results.addAll(entry.value.take(1)) }
+        }
         results.add(raw)
-        return results.take(5)
+        return results.filter { it.isNotEmpty() }.take(10)
     }
 
-    private fun transliterateHindi(input: String): String {
+    fun transliterateHindi(input: String): String {
+        val text = normalizeInputForAvro(input)
         val sb = StringBuilder()
         var i = 0
-        var prevCons = false
-        while (i < input.length) {
-            val ch = input[i]
-            if (ch == '.') {
-                sb.append('।')
-                prevCons = false
+        var prevConsKey: String? = null
+        while (i < text.length) {
+            val ch = text[i]
+            when (ch) {
+                '.' -> {
+                    sb.append('।')
+                    prevConsKey = null
+                    i++
+                    continue
+                }
+                '^' -> {
+                    sb.append('ँ')
+                    prevConsKey = null
+                    i++
+                    continue
+                }
+                'M' -> {
+                    sb.append('ं')
+                    prevConsKey = null
+                    i++
+                    continue
+                }
+            }
+            if (ch in '0'..'9') {
+                sb.append(('०'.code + (ch - '0')).toChar())
+                prevConsKey = null
                 i++
                 continue
             }
-            val cons = hindiConsonants.firstOrNull { (k, _) -> input.startsWith(k, i) }
+            val cons = hindiConsonants.firstOrNull { (k, _) -> text.startsWith(k, i) }
+                ?: hindiConsonants.firstOrNull { (k, _) ->
+                    k.all { it.isLowerCase() } && text.startsWith(k, i, ignoreCase = true)
+                }
             if (cons != null) {
+                val curKey = cons.first
+                val prevKey = prevConsKey
+                if (prevKey != null && prevKey != "ng" && curKey != "ng") {
+                    val pair = prevKey.lowercase() + curKey.lowercase()
+                    if (pair in hindiValidConjuncts) {
+                        sb.append('्')
+                    }
+                }
                 sb.append(cons.second)
-                prevCons = true
-                i += cons.first.length
+                prevConsKey = if (curKey == "ng") null else curKey
+                i += curKey.length
                 continue
             }
-            val vow = hindiVowels.firstOrNull { (k, _) -> input.startsWith(k, i) }
+            val vow = hindiVowels.firstOrNull { (k, _) ->
+                // Avoid turning "ri" inside "rishi"/"karishma" into matra when preceded by vowel/start if "r"+"i" is clearer after consonant
+                if (k == "ri" && prevConsKey == null) false else text.startsWith(k, i)
+            } ?: hindiVowels.firstOrNull { (k, _) ->
+                k != "ri" && k.all { it.isLowerCase() } && text.startsWith(k, i, ignoreCase = true)
+            }
             if (vow != null) {
-                if (prevCons) {
+                if (prevConsKey != null) {
                     sb.append(vow.second.second)
                 } else {
                     sb.append(vow.second.first)
                 }
-                prevCons = false
+                prevConsKey = null
                 i += vow.first.length
                 continue
             }
             sb.append(ch)
-            prevCons = false
+            prevConsKey = null
             i++
         }
         return sb.toString()
@@ -681,7 +951,17 @@ object PhoneticEngine {
         "gya" to "ぎゃ", "gyu" to "ぎゅ", "gyo" to "ぎょ",
         "bya" to "びゃ", "byu" to "びゅ", "byo" to "びょ",
         "pya" to "ぴゃ", "pyu" to "ぴゅ", "pyo" to "ぴょ",
+        "sya" to "しゃ", "syu" to "しゅ", "syo" to "しょ",
+        "tya" to "ちゃ", "tyu" to "ちゅ", "tyo" to "ちょ",
+        "dya" to "ぢゃ", "dyu" to "ぢゅ", "dyo" to "ぢょ",
+        "jya" to "じゃ", "jyu" to "じゅ", "jyo" to "じょ",
+        "she" to "しぇ", "che" to "ちぇ", "je" to "じぇ",
         "shi" to "し", "chi" to "ち", "tsu" to "つ", "fu" to "ふ",
+        "ja" to "じゃ", "ju" to "じゅ", "jo" to "じょ",
+        "fa" to "ふぁ", "fi" to "ふぃ", "fe" to "ふぇ", "fo" to "ふぉ",
+        "wi" to "うぃ", "we" to "うぇ",
+        "si" to "し", "ti" to "ち", "tu" to "つ", "hu" to "ふ",
+        "zi" to "じ", "di" to "ぢ", "du" to "づ",
         "ka" to "か", "ki" to "き", "ku" to "く", "ke" to "け", "ko" to "こ",
         "sa" to "さ", "su" to "す", "se" to "せ", "so" to "そ",
         "ta" to "た", "te" to "て", "to" to "と",
@@ -696,15 +976,30 @@ object PhoneticEngine {
         "da" to "だ", "de" to "で", "do" to "ど",
         "ba" to "ば", "bi" to "び", "bu" to "ぶ", "be" to "べ", "bo" to "ぼ",
         "pa" to "ぱ", "pi" to "ぴ", "pu" to "ぷ", "pe" to "ぺ", "po" to "ぽ",
-        "a" to "あ", "i" to "い", "u" to "う", "e" to "え", "o" to "お"
+        "a" to "あ", "i" to "い", "u" to "う", "e" to "え", "o" to "お",
+        "-" to "ー", "." to "。", "," to "、"
     )
 
     private val japaneseCommonWords: Map<String, String> = mapOf(
         "konnichiwa" to "こんにちは",
         "konbanwa" to "こんばんは",
         "arigatou" to "ありがとう",
+        "arigato" to "ありがとう",
         "ohayou" to "おはよう",
-        "sayounara" to "さようなら"
+        "ohayo" to "おはよう",
+        "sayounara" to "さようなら",
+        "sumimasen" to "すみません",
+        "gomen" to "ごめん",
+        "hai" to "はい",
+        "iie" to "いいえ",
+        "watashi" to "わたし",
+        "anata" to "あなた",
+        "genki" to "げんき",
+        "nihongo" to "にほんご",
+        "kawaii" to "かわいい",
+        "sugoi" to "すごい",
+        "onegaishimasu" to "おねがいします",
+        "itadakimasu" to "いただきます"
     )
 
     private fun suggestJapaneseHiragana(raw: String): List<String> {

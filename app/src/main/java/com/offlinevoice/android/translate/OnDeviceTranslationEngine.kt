@@ -10,6 +10,7 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.offlinevoice.core.keyboard.OfflineTranslationGlossary
 import com.offlinevoice.core.keyboard.OutputScriptStyle
 import com.offlinevoice.core.keyboard.TranslationLanguageCatalog
 import com.offlinevoice.core.keyboard.TransliterationEngine
@@ -84,11 +85,16 @@ class OnDeviceTranslationEngine {
             )
         }
 
+        val (normalizedInput, phoneticLangHint) = OfflineTranslationGlossary.normalizePhoneticSourceIfNeeded(
+            text = trimmed,
+            sourceCode = sourceCode,
+        )
+
         val normalizedSource = TranslationLanguageCatalog.normalizeCode(sourceCode)
-        val resolvedSource = if (normalizedSource == TranslationLanguageCatalog.AUTO_CODE) {
-            identifyLanguage(trimmed)
-        } else {
-            normalizedSource
+        val resolvedSource = when {
+            phoneticLangHint != null && normalizedSource == TranslationLanguageCatalog.AUTO_CODE -> phoneticLangHint
+            normalizedSource == TranslationLanguageCatalog.AUTO_CODE -> identifyLanguage(normalizedInput)
+            else -> normalizedSource
         }
 
         val normalizedTarget = TranslationLanguageCatalog.normalizeCode(targetCode)
@@ -100,7 +106,7 @@ class OnDeviceTranslationEngine {
 
         if (resolvedSource == resolvedTarget) {
             val formatted = TransliterationEngine.formatOutputForScript(
-                text = text,
+                text = normalizedInput,
                 languageCode = resolvedTarget,
                 style = scriptStyle,
             )
@@ -111,6 +117,16 @@ class OnDeviceTranslationEngine {
                 appliedStyle = scriptStyle,
             )
         }
+
+        val glossaryHit = OfflineTranslationGlossary.lookup(
+            text = normalizedInput,
+            targetCode = resolvedTarget,
+            scriptStyle = scriptStyle,
+        ) ?: OfflineTranslationGlossary.lookup(
+            text = trimmed,
+            targetCode = resolvedTarget,
+            scriptStyle = scriptStyle,
+        )
 
         val mlSource = TranslateLanguage.fromLanguageTag(resolvedSource)
         val mlTarget = TranslateLanguage.fromLanguageTag(resolvedTarget)
@@ -150,7 +166,18 @@ class OnDeviceTranslationEngine {
         return@withContext runCatching {
             val conditions = DownloadConditions.Builder().build()
             translator.downloadModelIfNeeded(conditions).awaitTask()
-            val rawTranslated = translator.translate(text).awaitTask()
+            val rawTranslated = translator.translate(normalizedInput).awaitTask()
+            val looksUntranslated = rawTranslated.trim().equals(normalizedInput.trim(), ignoreCase = true) ||
+                rawTranslated.trim().equals(trimmed, ignoreCase = true)
+            if (looksUntranslated && glossaryHit != null) {
+                return@runCatching TranslationOutcome(
+                    translatedText = glossaryHit,
+                    detectedSourceCode = resolvedSource,
+                    targetCode = resolvedTarget,
+                    appliedStyle = scriptStyle,
+                    downloadedModel = downloadedAny,
+                )
+            }
             val formatted = TransliterationEngine.formatOutputForScript(
                 text = rawTranslated,
                 languageCode = resolvedTarget,
@@ -164,14 +191,18 @@ class OnDeviceTranslationEngine {
                 downloadedModel = downloadedAny,
             )
         }.getOrElse { err ->
-            val fallback = TransliterationEngine.formatOutputForScript(text, resolvedTarget, scriptStyle)
+            val fallback = glossaryHit ?: TransliterationEngine.formatOutputForScript(
+                text = normalizedInput,
+                languageCode = resolvedTarget,
+                style = scriptStyle,
+            )
             TranslationOutcome(
                 translatedText = fallback,
                 detectedSourceCode = resolvedSource,
                 targetCode = resolvedTarget,
                 appliedStyle = scriptStyle,
                 downloadedModel = downloadedAny,
-                errorMessage = err.message ?: "Offline translation failed. Connect once to download language pack.",
+                errorMessage = if (glossaryHit != null) null else (err.message ?: "Offline translation failed. Connect once to download language pack."),
             )
         }
     }

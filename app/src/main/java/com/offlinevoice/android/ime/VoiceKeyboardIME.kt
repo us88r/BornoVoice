@@ -166,6 +166,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private lateinit var voiceStopBtn: TextView
     private lateinit var voiceCancelBtn: TextView
     private lateinit var translateBarHolder: KeyboardTranslateViews.TranslateBarHolder
+    private var activeImePopup: android.widget.PopupWindow? = null
 
     private lateinit var bodyContainer: FrameLayout
     private lateinit var keyboardCanvasView: KeyboardCanvasView
@@ -521,6 +522,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 togglePanel(ActivePanel.TRANSLATE_SCRIPT_POPUP)
             },
+            onLongPressInput = { anchor ->
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                showTranslatePastePopup(anchor)
+            },
             onToggleMic = {
                 feedbackHelper.triggerKeyFeedback(currentSettings)
                 toggleTranslateVoiceInput()
@@ -811,6 +816,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        activeImePopup?.dismiss()
+        activeImePopup = null
         super.onFinishInputView(finishingInput)
         sequentialFillJob?.cancel()
         sequentialFillJob = null
@@ -2000,14 +2007,82 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     }
 
     override fun onSpacebarLanguageSwipe(forward: Boolean) {
+        activeImePopup?.dismiss()
+        activeImePopup = null
+        isSuggestionGridExpanded = false
+        activeBanglaConsonant = null
         commitComposingIfNeeded()
-        val next = BornoVoiceApplication.container(this)
-            .keyboardPreferences.cycleNextLanguage(forward = forward)
-        currentSettings = currentSettings.copy(activeLanguage = next)
+        val prefs = BornoVoiceApplication.container(this).keyboardPreferences
+        val next = prefs.cycleNextLanguage(forward = forward)
+        currentSettings = prefs.settings.value.copy(activeLanguage = next)
         currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
         applyThemeStyling()
-        keyboardCanvasView.applyState(currentSettings, currentLayer)
+        keyboardCanvasView.applyState(currentSettings, currentLayer, null)
         refreshSuggestionsUI()
+    }
+
+    override fun onSpacebarLongPress() {
+        val prefs = BornoVoiceApplication.container(this).keyboardPreferences
+        val enabled = prefs.settings.value.enabledLanguages.ifEmpty {
+            listOf(currentSettings.activeLanguage)
+        }
+        activeImePopup?.dismiss()
+        activeImePopup = KeyboardTranslateViews.showSpacebarLanguagePopup(
+            anchor = keyboardCanvasView,
+            context = this,
+            theme = currentTheme,
+            enabledLanguages = enabled,
+            activeLanguage = currentSettings.activeLanguage,
+            onSelect = { chosen ->
+                activeImePopup = null
+                feedbackHelper.triggerKeyFeedback(currentSettings)
+                isSuggestionGridExpanded = false
+                activeBanglaConsonant = null
+                commitComposingIfNeeded()
+                prefs.setActiveLanguage(chosen)
+                currentSettings = prefs.settings.value
+                currentLayer = if (currentSettings.allCapsLock) KeyboardLayer.CAPS_LOCK else KeyboardLayer.NORMAL
+                applyThemeStyling()
+                keyboardCanvasView.applyState(currentSettings, currentLayer, null)
+                refreshSuggestionsUI()
+            }
+        )
+    }
+
+    private fun readLatestClipboardText(): String? {
+        val cm = getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        val systemText = runCatching {
+            val clip = cm?.primaryClip
+            if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0).coerceToText(this)?.toString()
+            } else {
+                null
+            }
+        }.getOrNull()
+        if (!systemText.isNullOrEmpty()) return systemText
+        return BornoVoiceApplication.container(this).clipboardHistory.items.value.firstOrNull()?.text
+    }
+
+    private fun showTranslatePastePopup(anchor: View) {
+        val clipText = readLatestClipboardText()
+        activeImePopup?.dismiss()
+        activeImePopup = KeyboardTranslateViews.showPastePopup(
+            anchor = anchor,
+            context = this,
+            theme = currentTheme,
+            clipPreview = clipText,
+            onPaste = {
+                activeImePopup = null
+                val textToPaste = clipText ?: return@showPastePopup
+                if (isTranslateVoiceListening) {
+                    stopTranslateVoiceIfActive(flushPartial = true)
+                }
+                flushTranslatePhoneticToken()
+                translateInputBuffer.append(textToPaste)
+                refreshTranslateBarUi()
+                scheduleLiveTranslation(immediate = true)
+            }
+        )
     }
 
     private fun handleInlineSuggestionEditKey(action: KeyAction): Boolean {
