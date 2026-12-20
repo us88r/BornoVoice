@@ -45,8 +45,9 @@ jobs:
           mkdir -p release-apk
           cp app/build/outputs/apk/release/app-release.apk release-apk/BornoVoice-v1.0.${{ github.run_number }}.apk
 
-      - name: Publish to GitHub Release
+      - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
+        if: success()
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: BornoVoice v1.0.${{ github.run_number }}
@@ -54,3 +55,5 @@ jobs:
             Automatic APK build for commit `${{ github.sha }}`
             **Changes:** ${{ github.event.head_commit.message }}
           files: release-apk/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
