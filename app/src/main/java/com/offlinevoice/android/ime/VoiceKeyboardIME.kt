@@ -74,7 +74,7 @@ import kotlinx.coroutines.withContext
 private const val LITE_RT_CONTEXT_CHARS = 240
 
 // Timing used by the adaptive multi-box OTP sequential filler.
-private const val OTP_DIGIT_SETTLE_MS = 35L
+private const val OTP_DIGIT_SETTLE_MS = 50L
 private const val OTP_POLL_STEP_MS = 20L
 private const val OTP_ADVANCE_GRACE_MS = 170L
 private const val OTP_MANUAL_ADVANCE_WAIT_MS = 130L
@@ -170,6 +170,8 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var sequentialFillGeneration: Long = 0L
     @Volatile
     private var isSequentialFillActive: Boolean = false
+    @Volatile
+    private var sequentialFillPackageName: String? = null
 
     // View references
     private lateinit var rootLayout: LinearLayout
@@ -776,7 +778,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         super.onStartInput(attribute, restarting)
         updateSmartEnterSpec(attribute)
         if (isSequentialFillActive) {
-            return
+            val expectedPkg = sequentialFillPackageName
+            val nextPkg = attribute?.packageName
+            if (!expectedPkg.isNullOrEmpty() && !nextPkg.isNullOrEmpty() && expectedPkg != nextPkg) {
+                cancelSequentialFill()
+            } else {
+                return
+            }
         }
         if (isInputViewShown && ::keyboardCanvasView.isInitialized) {
             val container = BornoVoiceApplication.container(this)
@@ -794,8 +802,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         super.onStartInputView(info, restarting)
         val activeInfo = info ?: currentInputEditorInfo
         if (isSequentialFillActive) {
-            updateSmartEnterSpec(activeInfo)
-            return
+            val expectedPkg = sequentialFillPackageName
+            val nextPkg = activeInfo?.packageName
+            if (!expectedPkg.isNullOrEmpty() && !nextPkg.isNullOrEmpty() && expectedPkg != nextPkg) {
+                cancelSequentialFill()
+            } else {
+                updateSmartEnterSpec(activeInfo)
+                return
+            }
         }
         val container = BornoVoiceApplication.container(this)
         container.clipboardHistory.syncSystemClipboard()
@@ -848,10 +862,12 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         activeImePopup?.dismiss()
         activeImePopup = null
         super.onFinishInputView(finishingInput)
-        sequentialFillGeneration++
-        sequentialFillJob?.cancel()
-        sequentialFillJob = null
-        isSequentialFillActive = false
+        // Focus shifts between split OTP EditText/WebView boxes trigger onFinishInputView()
+        // while the keyboard window remains visible. Keep sequential OTP filling alive until
+        // it finishes, the keyboard window hides (onWindowHidden), or the app package changes.
+        if (isSequentialFillActive) {
+            return
+        }
         activeDetectedOtp = null
         if (::otpController.isInitialized) {
             otpController.onInputViewFinished()
@@ -865,11 +881,18 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        cancelSequentialFill()
+        activeDetectedOtp = null
+        if (::otpController.isInitialized) {
+            otpController.onInputViewFinished()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        sequentialFillGeneration++
-        sequentialFillJob?.cancel()
-        isSequentialFillActive = false
+        cancelSequentialFill()
         if (::otpController.isInitialized) {
             otpController.onDestroy()
         }
@@ -964,9 +987,10 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         otpController.markOtpConsumed(code)
         activeDetectedOtp = null
         refreshSuggestionsUI()
-        commitDigitsSequentially(code) { committedCount ->
+        commitDigitsSequentially(code, allowBoxAdvance = true) { committedCount ->
             if (committedCount <= 0) {
                 otpController.markAutoFillAttemptFailed(code)
+                activeDetectedOtp = code
             } else {
                 feedbackHelper.triggerKeyFeedback(currentSettings)
             }
@@ -1040,6 +1064,14 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
      * box rejects the next digit) before sending the following character, so digits are neither
      * dropped nor duplicated.
      */
+    private fun cancelSequentialFill() {
+        sequentialFillGeneration++
+        sequentialFillJob?.cancel()
+        sequentialFillJob = null
+        isSequentialFillActive = false
+        sequentialFillPackageName = null
+    }
+
     private fun commitDigitsSequentially(
         sequence: String,
         allowBoxAdvance: Boolean = true,
@@ -1052,6 +1084,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         val generation = ++sequentialFillGeneration
         sequentialFillJob?.cancel()
         isSequentialFillActive = true
+        sequentialFillPackageName = currentInputEditorInfo?.packageName
         sequentialFillJob = serviceScope.launch {
             var committedCount = 0
             try {
@@ -1059,6 +1092,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             } finally {
                 if (sequentialFillGeneration == generation) {
                     isSequentialFillActive = false
+                    sequentialFillPackageName = null
                     if (serviceScope.isActive) {
                         updateAutoShiftAfterEdit()
                         refreshSuggestionsUI()
@@ -1116,8 +1150,38 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             // the last focused box full, the final digit is rejected/advanced/retried exactly
             // like every other digit instead of being silently dropped.
             when (resolveDigitPlacement(snapshot, ch, commitOk)) {
+                DigitPlacement.ACCEPTED_GROWING -> {
+                    if (commitOk) committedCount++
+                    index++
+                    // Confirmed normal multi-character single OTP box: fill remaining digits immediately.
+                    val nowIc = currentInputConnection
+                    val remaining = if (index < sequence.length) sequence.substring(index) else ""
+                    if (remaining.isNotEmpty() &&
+                        nowIc != null &&
+                        !isOtpFocusMoved(snapshot, nowIc)
+                    ) {
+                        val beforeFastFill = readOtpFieldContent(nowIc)
+                        if (beforeFastFill.length >= 2 && beforeFastFill.endsWith(ch)) {
+                            val fastOk = runCatching { nowIc.commitText(remaining, 1) }
+                                .getOrDefault(false)
+                            if (fastOk) {
+                                delay(OTP_DIGIT_SETTLE_MS)
+                                val afterFastFill = readOtpFieldContent(currentInputConnection ?: nowIc)
+                                val added = (afterFastFill.length - beforeFastFill.length)
+                                    .coerceIn(0, remaining.length)
+                                if (added == remaining.length) {
+                                    committedCount += added
+                                    index = sequence.length
+                                } else if (added > 0) {
+                                    committedCount += added
+                                    index += added
+                                }
+                            }
+                        }
+                    }
+                }
+
                 DigitPlacement.ACCEPTED_ADVANCED,
-                DigitPlacement.ACCEPTED_GROWING,
                 DigitPlacement.ACCEPTED_SINGLE_VISIBLE,
                 DigitPlacement.ACCEPTED_EMPTY -> {
                     if (commitOk) committedCount++
@@ -1169,11 +1233,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
                         continue
                     }
 
-                    // Last-resort fallback for an unusual single multi-character field.
+                    // Last-resort fallback ONLY for multi-character fields (never dump remaining
+                    // digits into a single-character maxLength=1 split box where they get dropped).
                     val remaining = sequence.substring(index)
                     val fallbackIc = currentInputConnection
                     val contentBeforeFallback = readOtpFieldContent(fallbackIc)
                     if (fallbackIc != null &&
+                        contentBeforeFallback.length >= 2 &&
                         runCatching { fallbackIc.commitText(remaining, 1) }.getOrDefault(false)
                     ) {
                         delay(OTP_DIGIT_SETTLE_MS)
@@ -1323,9 +1389,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             return true
         }
 
-        // 1. Ask the editor to move to the next field.
-        runCatching { oldIc.performEditorAction(EditorInfo.IME_ACTION_NEXT) }
-        if (awaitOtpFocusChange(oldIc, oldContent)) return true
+        // 1. Ask the editor to move to the next field when its IME action is safe (never submit).
+        val imeAction = (currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
+        val canUseNextAction = imeAction == EditorInfo.IME_ACTION_NEXT ||
+            imeAction == EditorInfo.IME_ACTION_NONE ||
+            imeAction == EditorInfo.IME_ACTION_UNSPECIFIED
+        if (canUseNextAction) {
+            runCatching { oldIc.performEditorAction(EditorInfo.IME_ACTION_NEXT) }
+            if (awaitOtpFocusChange(oldIc, oldContent)) return true
+        }
 
         // 2. Tab key moves focus across most native and Compose OTP box layouts.
         sendNavigationKeyEvent(oldIc, KeyEvent.KEYCODE_TAB)
@@ -1438,10 +1510,13 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
         }.getOrDefault(false)
         if (downSent && upSent) return true
-        return runCatching {
-            sendDownUpKeyEvents(keyCode)
-            true
-        }.getOrDefault(false)
+        if (!downSent && !upSent) {
+            return runCatching {
+                sendDownUpKeyEvents(keyCode)
+                true
+            }.getOrDefault(false)
+        }
+        return downSent
     }
 
     private fun keyCodeForChar(ch: Char): Int = when (ch) {
