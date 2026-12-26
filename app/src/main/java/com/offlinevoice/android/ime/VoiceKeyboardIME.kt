@@ -8,7 +8,9 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
 import android.text.TextUtils
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -16,6 +18,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
@@ -29,6 +32,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.example.MainActivity
 import com.example.R
 import com.offlinevoice.android.BornoVoiceApplication
+import com.offlinevoice.android.suggestion.LiteRTSuggestionEngine
 import com.offlinevoice.android.ui.views.CompactWaveformView
 import com.offlinevoice.android.util.ClipboardHelper
 import com.offlinevoice.android.voice.AndroidSpeechRecognizerController
@@ -63,7 +67,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val LITE_RT_CONTEXT_CHARS = 240
+
+// Timing used by the adaptive multi-box OTP sequential filler.
+private const val OTP_DIGIT_SETTLE_MS = 35L
+private const val OTP_POLL_STEP_MS = 20L
+private const val OTP_ADVANCE_GRACE_MS = 170L
+private const val OTP_MANUAL_ADVANCE_WAIT_MS = 130L
 
 /**
  * Full-featured, production-grade offline Android Keyboard (`InputMethodService`) featuring:
@@ -116,6 +130,16 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var isSuggestionGridExpanded: Boolean = false
     private var currentSuggestions: List<PredictionCandidate> = emptyList()
 
+    // Lazily loaded LiteRT Bengali next-word model; inference/loading always runs off the UI thread.
+    private val liteRtLock = Any()
+    @Volatile
+    private var liteRtEngine: LiteRTSuggestionEngine? = null
+    private var liteRtJob: Job? = null
+    @Volatile
+    private var liteRtCacheKey: String? = null
+    @Volatile
+    private var liteRtCacheWords: List<String> = emptyList()
+
     // Interactive suggestion strip Edit / Delete state
     private var actionSuggestionWord: String? = null
     private var editingSuggestionOriginal: String? = null
@@ -143,6 +167,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
     private var wasTranslateMicUiListening: Boolean = false
     private var voiceTranslationStatus: String? = null
     private var sequentialFillJob: Job? = null
+    private var sequentialFillGeneration: Long = 0L
     @Volatile
     private var isSequentialFillActive: Boolean = false
 
@@ -823,6 +848,7 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         activeImePopup?.dismiss()
         activeImePopup = null
         super.onFinishInputView(finishingInput)
+        sequentialFillGeneration++
         sequentialFillJob?.cancel()
         sequentialFillJob = null
         isSequentialFillActive = false
@@ -841,12 +867,15 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
 
     override fun onDestroy() {
         super.onDestroy()
+        sequentialFillGeneration++
         sequentialFillJob?.cancel()
         isSequentialFillActive = false
         if (::otpController.isInitialized) {
             otpController.onDestroy()
         }
         translateDebounceJob?.cancel()
+        liteRtJob?.cancel()
+        closeLiteRtEngine()
         sessionController.release()
         serviceScope.cancel()
     }
@@ -985,10 +1014,31 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
+    private data class OtpFieldSnapshot(
+        val connection: InputConnection,
+        val fieldId: Int,
+        val fieldName: String?,
+        val content: String
+    )
+
+    private enum class DigitPlacement {
+        ACCEPTED_ADVANCED,
+        ACCEPTED_GROWING,
+        ACCEPTED_SINGLE_VISIBLE,
+        ACCEPTED_EMPTY,
+        REJECTED,
+        COMMIT_FAILED
+    }
+
     /**
      * Inserts a digit/OTP/ID sequence one character at a time so both single-box fields AND
      * multi-box grids (4/6-digit OTPs, 12-digit Aadhaar boxes, paste-blocked web forms)
      * receive every character cleanly across all boxes.
+     *
+     * Multi-box OTP screens move focus asynchronously after each digit. After committing a digit
+     * this routine waits for that focus change (or advances focus itself when a single-character
+     * box rejects the next digit) before sending the following character, so digits are neither
+     * dropped nor duplicated.
      */
     private fun commitDigitsSequentially(
         sequence: String,
@@ -999,111 +1049,399 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
             onCompleted(0)
             return
         }
+        val generation = ++sequentialFillGeneration
         sequentialFillJob?.cancel()
         isSequentialFillActive = true
         sequentialFillJob = serviceScope.launch {
             var committedCount = 0
             try {
-                for ((index, ch) in sequence.withIndex()) {
-                    var ic = currentInputConnection
-                    if (ic == null) {
-                        delay(35L)
-                        ic = currentInputConnection
-                    }
-                    if (ic == null) break
-
-                    val prevBefore = runCatching { ic.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
-                    val firstTryOk = commitSingleCharOrKeyEvent(ic, ch)
-                    if (index == sequence.lastIndex) {
-                        if (firstTryOk) committedCount++
-                        continue
-                    }
-
-                    delay(if (allowBoxAdvance) 50L else 22L)
-
-                    if (!allowBoxAdvance) {
-                        if (firstTryOk) {
-                            committedCount++
-                        }
-                        continue
-                    }
-
-                    val icAfter = currentInputConnection
-                    val nowBefore = runCatching { icAfter?.getTextBeforeCursor(32, 0)?.toString() }.getOrNull()
-
-                    val boxStayedFullWithoutAutoAdvance = icAfter === ic &&
-                        !prevBefore.isNullOrEmpty() &&
-                        nowBefore == prevBefore
-
-                    if (boxStayedFullWithoutAutoAdvance) {
-                        advanceFocusToNextInputBox(icAfter, nowBefore)
-                        var nextIc = currentInputConnection
-                        if (nextIc == null) {
-                            delay(30L)
-                            nextIc = currentInputConnection
-                        }
-                        if (nextIc != null && commitSingleCharOrKeyEvent(nextIc, ch)) {
-                            committedCount++
-                        }
-                        delay(40L)
-                    } else {
-                        if (firstTryOk) {
-                            committedCount++
-                        }
-                    }
-                }
+                committedCount = fillOtpSequence(sequence, allowBoxAdvance)
             } finally {
-                isSequentialFillActive = false
-                updateAutoShiftAfterEdit()
-                refreshSuggestionsUI()
-                onCompleted(committedCount)
+                if (sequentialFillGeneration == generation) {
+                    isSequentialFillActive = false
+                    if (serviceScope.isActive) {
+                        updateAutoShiftAfterEdit()
+                        refreshSuggestionsUI()
+                    }
+                    onCompleted(committedCount)
+                }
             }
         }
     }
 
-    private fun commitSingleCharOrKeyEvent(
-        ic: android.view.inputmethod.InputConnection,
-        ch: Char
+    private suspend fun fillOtpSequence(sequence: String, allowBoxAdvance: Boolean): Int {
+        var committedCount = 0
+        var index = 0
+
+        // Handle content already present in the focused field (user typed a digit first, app
+        // pre-filled a box, or a previous attempt left partial text): skip an already-entered
+        // prefix instead of duplicating it, or clear stale content before typing the code.
+        val firstIc = awaitOtpInputConnection() ?: return 0
+        val initialContent = readOtpFieldContent(firstIc).trim()
+        if (initialContent.isNotEmpty()) {
+            if (initialContent == sequence) {
+                return sequence.length
+            }
+            if (sequence.startsWith(initialContent) && initialContent.all { it.isDigit() }) {
+                index = initialContent.length
+                committedCount = initialContent.length
+                if (allowBoxAdvance && initialContent.length == 1) {
+                    // Single-character box already filled: give the app a moment to advance.
+                    awaitOtpFieldAdvance(snapshotOtpField(firstIc), OTP_ADVANCE_GRACE_MS)
+                }
+            } else {
+                clearOtpFieldContent(firstIc)
+                delay(OTP_POLL_STEP_MS)
+            }
+        }
+
+        var guard = 0
+        val maxSteps = sequence.length * 12 + 12
+        while (index < sequence.length && serviceScope.isActive && guard++ < maxSteps) {
+            val ic = awaitOtpInputConnection() ?: break
+            val ch = sequence[index]
+            val snapshot = snapshotOtpField(ic)
+
+            val commitOk = commitSingleCharOrKeyEvent(ic, ch)
+            delay(OTP_DIGIT_SETTLE_MS)
+
+            if (!allowBoxAdvance) {
+                if (commitOk) committedCount++
+                index++
+                if (index < sequence.length) delay(16L)
+                continue
+            }
+
+            // Note: this resolution also runs for the final digit. If an earlier digit left
+            // the last focused box full, the final digit is rejected/advanced/retried exactly
+            // like every other digit instead of being silently dropped.
+            when (resolveDigitPlacement(snapshot, ch, commitOk)) {
+                DigitPlacement.ACCEPTED_ADVANCED,
+                DigitPlacement.ACCEPTED_GROWING,
+                DigitPlacement.ACCEPTED_SINGLE_VISIBLE,
+                DigitPlacement.ACCEPTED_EMPTY -> {
+                    if (commitOk) committedCount++
+                    index++
+                }
+
+                DigitPlacement.REJECTED -> {
+                    // The focused single-character box is full and has not advanced yet.
+                    // First retry with hardware-style key events on the same box, since some
+                    // custom OTP widgets only react to key events.
+                    val retryIc = currentInputConnection
+                    if (retryIc != null &&
+                        !isOtpFocusMoved(snapshot, retryIc) &&
+                        readOtpFieldContent(retryIc) == snapshot.content
+                    ) {
+                        if (sendCharKeyCodeEvent(retryIc, ch)) {
+                            delay(OTP_DIGIT_SETTLE_MS)
+                            val afterKeyOldContent = readOtpFieldContent(retryIc)
+                            if (afterKeyOldContent != snapshot.content ||
+                                isOtpFocusMoved(snapshot, currentInputConnection)
+                            ) {
+                                committedCount++
+                                index++
+                                continue
+                            }
+                        }
+                    }
+
+                    // If the app already advanced to the next box while we were polling,
+                    // simply retry the same digit there (keeps the earlier digit intact).
+                    val nowIc = currentInputConnection
+                    val sharedConnAdvancedToEmptyBox = nowIc != null &&
+                        nowIc === snapshot.connection &&
+                        snapshot.content.isNotEmpty() &&
+                        readOtpFieldContent(nowIc).isEmpty()
+                    if (isOtpFocusMoved(snapshot, nowIc) || sharedConnAdvancedToEmptyBox) {
+                        continue
+                    }
+
+                    // Advance focus manually to the next box and retry this digit there.
+                    if (advanceOtpFocus(snapshot)) {
+                        delay(OTP_POLL_STEP_MS)
+                        continue
+                    }
+
+                    // Give a very slow app one last chance to auto-advance before giving up.
+                    if (awaitOtpFieldAdvance(snapshot, OTP_ADVANCE_GRACE_MS)) {
+                        delay(OTP_POLL_STEP_MS)
+                        continue
+                    }
+
+                    // Last-resort fallback for an unusual single multi-character field.
+                    val remaining = sequence.substring(index)
+                    val fallbackIc = currentInputConnection
+                    val contentBeforeFallback = readOtpFieldContent(fallbackIc)
+                    if (fallbackIc != null &&
+                        runCatching { fallbackIc.commitText(remaining, 1) }.getOrDefault(false)
+                    ) {
+                        delay(OTP_DIGIT_SETTLE_MS)
+                        val contentAfterFallback = readOtpFieldContent(currentInputConnection ?: fallbackIc)
+                        val added = (contentAfterFallback.length - contentBeforeFallback.length)
+                            .coerceIn(0, remaining.length)
+                        committedCount += added
+                    }
+                    break
+                }
+
+                DigitPlacement.COMMIT_FAILED -> {
+                    // Retry the same digit once after a short pause.
+                    delay(OTP_POLL_STEP_MS)
+                    val retryIc = awaitOtpInputConnection(120L) ?: break
+                    if (commitSingleCharOrKeyEvent(retryIc, ch)) {
+                        delay(OTP_DIGIT_SETTLE_MS)
+                        committedCount++
+                        index++
+                    } else {
+                        break
+                    }
+                }
+            }
+        }
+        return committedCount
+    }
+
+    /**
+     * Polls the focused field right after a digit was committed and classifies what happened:
+     * auto-advance to the next box, growth in a multi-character field, visible single-char box
+     * awaiting focus advance, or rejection by a full box.
+     */
+    private suspend fun resolveDigitPlacement(
+        snapshot: OtpFieldSnapshot,
+        ch: Char,
+        commitOk: Boolean
+    ): DigitPlacement {
+        val deadline = SystemClock.uptimeMillis() + OTP_ADVANCE_GRACE_MS
+        var sawSingleVisibleDigit = false
+
+        while (true) {
+            val nowIc = currentInputConnection
+            val focusMoved = isOtpFocusMoved(snapshot, nowIc)
+
+            if (focusMoved) {
+                if (snapshot.content.isEmpty()) return DigitPlacement.ACCEPTED_ADVANCED
+                val oldContent = readOtpFieldContent(snapshot.connection)
+                if (oldContent.length > snapshot.content.length &&
+                    oldContent.startsWith(snapshot.content)
+                ) {
+                    return DigitPlacement.ACCEPTED_GROWING
+                }
+                // In shared-connection editors (Flutter/WebView) the digit may have landed in
+                // the newly focused box instead.
+                if (readOtpFieldContent(nowIc) == ch.toString()) {
+                    return DigitPlacement.ACCEPTED_ADVANCED
+                }
+                return DigitPlacement.REJECTED
+            }
+
+            val nowContent = readOtpFieldContent(nowIc)
+            if (snapshot.content.isEmpty()) {
+                when {
+                    nowContent.length >= 2 -> return DigitPlacement.ACCEPTED_GROWING
+                    nowContent.length == 1 -> {
+                        sawSingleVisibleDigit = true
+                    }
+                    nowContent.isEmpty() -> {
+                        // Either the app already moved focus to the next empty box over a
+                        // shared connection, or the commit is still being processed.
+                        if (sawSingleVisibleDigit) return DigitPlacement.ACCEPTED_ADVANCED
+                        if (SystemClock.uptimeMillis() >= deadline) {
+                            return if (commitOk) DigitPlacement.ACCEPTED_EMPTY
+                            else DigitPlacement.COMMIT_FAILED
+                        }
+                    }
+                    else -> {
+                        return if (nowContent.contains(ch)) DigitPlacement.ACCEPTED_GROWING
+                        else DigitPlacement.ACCEPTED_ADVANCED
+                    }
+                }
+            } else {
+                when {
+                    nowContent.length > snapshot.content.length &&
+                        nowContent.startsWith(snapshot.content) ->
+                        return DigitPlacement.ACCEPTED_GROWING
+
+                    nowContent == snapshot.content -> {
+                        if (SystemClock.uptimeMillis() >= deadline) return DigitPlacement.REJECTED
+                    }
+
+                    nowContent == ch.toString() ->
+                        return DigitPlacement.ACCEPTED_ADVANCED
+
+                    nowContent.isEmpty() -> {
+                        // Shared connection cleared/switched away from the previous box.
+                        if (SystemClock.uptimeMillis() >= deadline) return DigitPlacement.REJECTED
+                    }
+
+                    else -> {
+                        return if (nowContent.contains(ch)) DigitPlacement.ACCEPTED_ADVANCED
+                        else DigitPlacement.REJECTED
+                    }
+                }
+            }
+
+            if (SystemClock.uptimeMillis() >= deadline) {
+                return when {
+                    sawSingleVisibleDigit -> DigitPlacement.ACCEPTED_SINGLE_VISIBLE
+                    snapshot.content.isEmpty() && commitOk -> DigitPlacement.ACCEPTED_SINGLE_VISIBLE
+                    else -> DigitPlacement.REJECTED
+                }
+            }
+            delay(OTP_POLL_STEP_MS)
+        }
+    }
+
+    private suspend fun awaitOtpInputConnection(timeoutMs: Long = 240L): InputConnection? {
+        currentInputConnection?.let { return it }
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            delay(OTP_POLL_STEP_MS)
+            currentInputConnection?.let { return it }
+        }
+        return currentInputConnection
+    }
+
+    private suspend fun awaitOtpFieldAdvance(
+        snapshot: OtpFieldSnapshot,
+        timeoutMs: Long
     ): Boolean {
-        // Strictly commit exact character string first so uppercase/lowercase captcha order is preserved
-        val committed = runCatching { ic.commitText(ch.toString(), 1) }.getOrDefault(false)
-        if (committed) return true
-        val keyCode = keyCodeForChar(ch)
-        if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
-            val meta = if (ch.isUpperCase()) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
-            val now = android.os.SystemClock.uptimeMillis()
-            val downSent = runCatching {
-                ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
-            }.getOrDefault(false)
-            val upSent = runCatching {
-                ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
-            }.getOrDefault(false)
-            if (downSent && upSent) return true
-            sendDownUpKeyEvents(keyCode)
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (true) {
+            val nowIc = currentInputConnection
+            if (isOtpFocusMoved(snapshot, nowIc)) return true
+            if (readOtpFieldContent(nowIc) != snapshot.content) return true
+            if (SystemClock.uptimeMillis() >= deadline) return false
+            delay(OTP_POLL_STEP_MS)
+        }
+    }
+
+    private suspend fun advanceOtpFocus(snapshot: OtpFieldSnapshot): Boolean {
+        val oldIc = currentInputConnection ?: snapshot.connection
+        val oldContent = readOtpFieldContent(oldIc)
+        if (isOtpFocusMoved(snapshot, currentInputConnection) || oldContent != snapshot.content) {
+            return true
+        }
+
+        // 1. Ask the editor to move to the next field.
+        runCatching { oldIc.performEditorAction(EditorInfo.IME_ACTION_NEXT) }
+        if (awaitOtpFocusChange(oldIc, oldContent)) return true
+
+        // 2. Tab key moves focus across most native and Compose OTP box layouts.
+        sendNavigationKeyEvent(oldIc, KeyEvent.KEYCODE_TAB)
+        if (awaitOtpFocusChange(oldIc, oldContent)) return true
+
+        // 3. D-pad right as a final focus traversal fallback.
+        sendNavigationKeyEvent(oldIc, KeyEvent.KEYCODE_DPAD_RIGHT)
+        return awaitOtpFocusChange(oldIc, oldContent)
+    }
+
+    private suspend fun awaitOtpFocusChange(
+        oldIc: InputConnection,
+        previousContent: String
+    ): Boolean {
+        val deadline = SystemClock.uptimeMillis() + OTP_MANUAL_ADVANCE_WAIT_MS
+        while (true) {
+            val nowIc = currentInputConnection
+            if (nowIc != null && nowIc !== oldIc) return true
+            if (readOtpFieldContent(nowIc) != previousContent) return true
+            if (SystemClock.uptimeMillis() >= deadline) return false
+            delay(OTP_POLL_STEP_MS)
+        }
+    }
+
+    private fun sendNavigationKeyEvent(ic: InputConnection, keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        val downSent = runCatching {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        }.getOrDefault(false)
+        val upSent = runCatching {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        }.getOrDefault(false)
+        if (!downSent || !upSent) {
+            runCatching { sendDownUpKeyEvents(keyCode) }
+        }
+    }
+
+    private fun snapshotOtpField(ic: InputConnection): OtpFieldSnapshot {
+        val info = currentInputEditorInfo
+        return OtpFieldSnapshot(
+            connection = ic,
+            fieldId = info?.fieldId ?: 0,
+            fieldName = info?.fieldName?.toString(),
+            content = readOtpFieldContent(ic)
+        )
+    }
+
+    private fun isOtpFocusMoved(snapshot: OtpFieldSnapshot, nowIc: InputConnection?): Boolean {
+        if (nowIc == null) return false
+        if (nowIc !== snapshot.connection) return true
+        val info = currentInputEditorInfo ?: return false
+        if (snapshot.fieldId != 0 && info.fieldId != 0 && info.fieldId != snapshot.fieldId) {
+            return true
+        }
+        val nowFieldName = info.fieldName?.toString()
+        if (!snapshot.fieldName.isNullOrEmpty() &&
+            !nowFieldName.isNullOrEmpty() &&
+            snapshot.fieldName != nowFieldName
+        ) {
             return true
         }
         return false
     }
 
-    private suspend fun advanceFocusToNextInputBox(
-        currentIc: android.view.inputmethod.InputConnection?,
-        beforeText: String?
-    ) {
-        val actionPerformed = runCatching {
-            currentIc?.performEditorAction(EditorInfo.IME_ACTION_NEXT) ?: false
-        }.getOrDefault(false)
-        delay(45L)
-        val icAfterAction = currentInputConnection
-        val textAfterAction = runCatching {
-            icAfterAction?.getTextBeforeCursor(32, 0)?.toString()
-        }.getOrNull()
-        val focusAdvanced = icAfterAction !== currentIc ||
-            (!beforeText.isNullOrEmpty() && textAfterAction.isNullOrEmpty()) ||
-            (textAfterAction != null && textAfterAction != beforeText)
-        if (!actionPerformed || !focusAdvanced) {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_TAB)
-            delay(45L)
+    private fun readOtpFieldText(ic: InputConnection?): Pair<String, String> {
+        if (ic == null) return "" to ""
+        val before = runCatching {
+            ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+        }.getOrDefault("")
+        val after = runCatching {
+            ic.getTextAfterCursor(64, 0)?.toString().orEmpty()
+        }.getOrDefault("")
+        return before to after
+    }
+
+    private fun readOtpFieldContent(ic: InputConnection?): String {
+        val (before, after) = readOtpFieldText(ic)
+        return before + after
+    }
+
+    private fun clearOtpFieldContent(ic: InputConnection) {
+        val (before, after) = readOtpFieldText(ic)
+        if (before.isNotEmpty()) {
+            runCatching { ic.deleteSurroundingText(before.length, 0) }
         }
+        if (after.isNotEmpty()) {
+            val remainingAfter = readOtpFieldText(ic).second
+            if (remainingAfter.isNotEmpty()) {
+                runCatching { ic.deleteSurroundingText(0, remainingAfter.length) }
+            }
+        }
+    }
+
+    private fun commitSingleCharOrKeyEvent(ic: InputConnection, ch: Char): Boolean {
+        // Strictly commit exact character string first so uppercase/lowercase captcha order is preserved
+        val committed = runCatching { ic.commitText(ch.toString(), 1) }.getOrDefault(false)
+        if (committed) return true
+        return sendCharKeyCodeEvent(ic, ch)
+    }
+
+    private fun sendCharKeyCodeEvent(ic: InputConnection, ch: Char): Boolean {
+        val keyCode = keyCodeForChar(ch)
+        if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return false
+        val meta = if (ch.isUpperCase()) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0
+        val now = SystemClock.uptimeMillis()
+        val downSent = runCatching {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+        }.getOrDefault(false)
+        val upSent = runCatching {
+            ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, meta))
+        }.getOrDefault(false)
+        if (downSent && upSent) return true
+        return runCatching {
+            sendDownUpKeyEvents(keyCode)
+            true
+        }.getOrDefault(false)
     }
 
     private fun keyCodeForChar(ch: Char): Int = when (ch) {
@@ -2476,6 +2814,100 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         }
     }
 
+    /** Lazily loads the bundled LiteRT model once, off the main thread, and keeps it for the IME lifetime. */
+    @Synchronized
+    private fun ensureLiteRtEngine(): LiteRTSuggestionEngine? {
+        if (!serviceScope.isActive) return null
+        liteRtEngine?.let { return it }
+        return runCatching {
+            LiteRTSuggestionEngine.createBundled(assets).also { liteRtEngine = it }
+        }.onFailure { error ->
+            Log.w("VoiceKeyboardIME", "Could not load bundled LiteRT next-word model", error)
+        }.getOrNull()
+    }
+
+    @Synchronized
+    private fun closeLiteRtEngine() {
+        liteRtEngine?.close()
+        liteRtEngine = null
+        liteRtCacheKey = null
+        liteRtCacheWords = emptyList()
+    }
+
+    private fun isBanglaSuggestionContext(previousWord: String): Boolean {
+        val active = currentSettings.activeLanguage
+        return active == KeyboardLanguageId.BN_PROBHAT ||
+            active == KeyboardLanguageId.BN_AVRO ||
+            previousWord.any { it in '\u0980'..'\u09FF' }
+    }
+
+    /**
+     * Blends offline LiteRT Bengali next-word predictions into the standard suggestion list when
+     * the user is about to type a new word. The model is loaded and executed on a background
+     * thread, cached per context, and never replaces the existing trie/dictionary fallback.
+     */
+    private fun candidatesWithLiteRt(
+        base: List<PredictionCandidate>,
+        currentWord: String,
+        previousWord: String,
+        blockedWords: Set<String>,
+        caseMode: SuggestionCaseMode,
+        maxResults: Int
+    ): List<PredictionCandidate> {
+        if (currentWord.isNotEmpty() || composingBuffer.isNotEmpty() || !isBanglaSuggestionContext(previousWord)) {
+            return base
+        }
+        val rawBefore = runCatching {
+            currentInputConnection?.getTextBeforeCursor(LITE_RT_CONTEXT_CHARS, 0)?.toString().orEmpty()
+        }.getOrDefault("")
+        val contextText = if (rawBefore.isNotEmpty() && !isMaskedOrRestrictedText(rawBefore)) {
+            rawBefore
+        } else {
+            previousWord
+        }.trim().takeLast(LITE_RT_CONTEXT_CHARS)
+        if (contextText.isEmpty() || isMaskedOrRestrictedText(contextText)) return base
+
+        val predicted = if (liteRtCacheKey == contextText) {
+            liteRtCacheWords
+        } else {
+            if (liteRtJob?.isActive != true) {
+                liteRtJob = serviceScope.launch(Dispatchers.Default) {
+                    val engine = ensureLiteRtEngine() ?: return@launch
+                    val words = runCatching {
+                        engine.predict(contextText, topK = (maxResults * 3).coerceAtLeast(8))
+                            .map { it.word }
+                            .filter { word -> word.any { ch -> ch in '\u0980'..'\u09FF' } }
+                    }.getOrDefault(emptyList())
+                    if (!isActive || !serviceScope.isActive) return@launch
+                    synchronized(liteRtLock) {
+                        liteRtCacheKey = contextText
+                        liteRtCacheWords = words
+                    }
+                    withContext(Dispatchers.Main.immediate) {
+                        if (serviceScope.isActive && ::suggestionBarContainer.isInitialized) {
+                            refreshSuggestionsUI()
+                        }
+                    }
+                }
+            }
+            emptyList()
+        }
+        if (predicted.isEmpty()) return base
+
+        val merged = LinkedHashMap<String, PredictionCandidate>()
+        for (word in predicted) {
+            if (merged.size >= maxResults) break
+            if (word in blockedWords) continue
+            val styled = TextPredictionEngine.applyDynamicCase(word, caseMode)
+            merged.putIfAbsent(styled, PredictionCandidate(text = styled, isNextWord = true))
+        }
+        for (candidate in base) {
+            if (merged.size >= maxResults) break
+            merged.putIfAbsent(candidate.text, candidate)
+        }
+        return merged.values.take(maxResults)
+    }
+
     private fun refreshSuggestionsUI() {
         if (!::suggestionBarContainer.isInitialized) return
         val voiceBusy = sessionController.state.value !is VoiceSessionState.Idle
@@ -2543,13 +2975,21 @@ class VoiceKeyboardIME : InputMethodService(), KeyboardCanvasView.KeyboardIntera
         } else {
             (4 - actionChipCount).coerceAtLeast(2)
         }
-        val candidates = TextPredictionEngine.predict(
+        val baseCandidates = TextPredictionEngine.predict(
             currentWord = currentWord,
             previousWord = previousWord,
             language = currentSettings.activeLanguage,
             customDictionary = dictStore.words.value,
             blockedWords = dictStore.deletedWords.value,
             savedSnippets = savedSnippets,
+            caseMode = activeCaseMode,
+            maxResults = maxResults
+        )
+        val candidates = candidatesWithLiteRt(
+            base = baseCandidates,
+            currentWord = currentWord,
+            previousWord = previousWord,
+            blockedWords = dictStore.deletedWords.value,
             caseMode = activeCaseMode,
             maxResults = maxResults
         )

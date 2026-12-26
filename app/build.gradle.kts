@@ -63,6 +63,9 @@ android {
     compose = true
     buildConfig = true
   }
+  androidResources {
+    noCompress += ".tflite"
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -124,6 +127,8 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.mlkit.translate)
   implementation(libs.mlkit.language.id)
+  implementation("com.google.ai.edge.litert:litert:2.3.0")
+  implementation("com.google.ai.edge.litert:litert-gpu:2.3.0")
   implementation(libs.play.services.auth.api.phone)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
